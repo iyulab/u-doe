@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Requires u-numflow 0.17, whose F and t tail functions keep their digits at large degrees of freedom (the p-values behind the ANOVA and effect tests).
+
 ## [0.26.0] - 2026-11-09
 
 ### Added
