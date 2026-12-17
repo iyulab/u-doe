@@ -713,6 +713,8 @@ struct LeastSquaresFitDto {
     fitted: Vec<f64>,
     residuals: Vec<f64>,
     blocks: Option<BlockTermDto>,
+    curvature: Option<CurvatureDto>,
+    pure_error: Option<PureErrorDto>,
 }
 
 #[derive(Serialize, tsify::Tsify)]
@@ -1165,7 +1167,7 @@ fn block_label(x: f64, index: usize) -> Result<usize, WireError> {
 /// contrast formula behind `doe_anova` and `estimate_effects` refuses.
 ///
 /// Returns `{ intercept, terms, residual_ss, residual_df, total_ss, r_squared,
-/// r_squared_adj, fitted, residuals, blocks }`. Each term carries `name`,
+/// r_squared_adj, fitted, residuals, blocks, curvature, pure_error }`. Each term carries `name`,
 /// `coefficient`, `effect` (twice the coefficient), `std_error`,
 /// `t_statistic`, and a Type III `sum_of_squares` with `df`, `mean_square`,
 /// `f_statistic` and `p_value`. `std_error`, `t_statistic`, `f_statistic` and
@@ -1178,12 +1180,18 @@ fn block_label(x: f64, index: usize) -> Result<usize, WireError> {
 /// each Type III sum of squares is adjusted for them, and `blocks` in the
 /// result is `{ sum_of_squares, df, mean_square }` (`null` without blocks).
 ///
+/// Centre points (runs with every factor at 0) are accepted: `curvature` is
+/// `{ sum_of_squares, df, f_statistic, p_value }`, adjusted for the terms and
+/// the blocks and tested against `pure_error` `{ sum_of_squares, df }`; both
+/// `null` when the design gives nothing to compute them from.
+///
 /// # Errors
-/// Throws an `Error` carrying `code` if dimensions do not match, an entry is not ±1
-/// (centre points belong in `doe_anova`, axial points in `fit_rsm`), the
-/// requested terms are aliased with each other or with the mean over the runs
-/// kept (`aliased_effects`, with `second: "Block"` for a term constant within
-/// every block), or the terms, blocks and intercept outnumber the runs.
+/// Throws an `Error` carrying `code` if dimensions do not match, a run is
+/// neither coded ±1 nor a centre point (axial points belong in `fit_rsm`), the
+/// requested terms are aliased with each other or with the mean over the corner
+/// runs kept (`aliased_effects`, with `second: "Block"` for a term the blocks
+/// account for, and `first: "curvature"` when no block holds both centre points
+/// and corners), or the terms, curvature, blocks and intercept outnumber the runs.
 #[wasm_bindgen(unchecked_return_type = "LeastSquaresFitDto")]
 pub fn fit_least_squares(
     #[wasm_bindgen(unchecked_param_type = "number[][]")] design: JsValue,
@@ -1238,6 +1246,16 @@ pub fn fit_least_squares(
             sum_of_squares: b.sum_of_squares,
             df: b.df,
             mean_square: b.mean_square,
+        }),
+        curvature: fit.curvature.map(|c| CurvatureDto {
+            sum_of_squares: c.sum_of_squares,
+            df: c.df,
+            f_statistic: c.f_statistic,
+            p_value: c.p_value,
+        }),
+        pure_error: fit.pure_error.map(|p| PureErrorDto {
+            sum_of_squares: p.sum_of_squares,
+            df: p.df,
         }),
     };
     to_js(&dto)

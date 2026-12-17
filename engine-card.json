@@ -481,7 +481,7 @@
     },
     {
       "id": "fit_least_squares",
-      "summary": "A least-squares fit of two-level data that need not be balanced (missing runs, unequal replication), with Type III sums of squares, coefficients, standard errors, t and F tests, fitted values and residuals.",
+      "summary": "A least-squares fit of two-level data that need not be balanced (missing runs, unequal replication, blocks, centre points), with Type III sums of squares, a curvature test, coefficients, standard errors, t and F tests, fitted values and residuals.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fit_least_squares.input",
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
@@ -517,10 +517,18 @@
             "method": "compares every reported quantity of a four-term model on nine runs with the reference's",
             "tolerance": "1e-9 (relative)",
             "test": "src/analysis/least_squares.rs::statsmodels_reference::an_unbalanced_fit_reproduces_statsmodels"
+          },
+          {
+            "claim": "On an unbalanced design run in two blocks with centre points in one of them, each coefficient, its standard error, t, Type III sum of squares and p-value, the curvature's and the blocks' Type III sums of squares, the curvature's F and p-value against pure error, the residual sum of squares, R^2, adjusted R^2 and fitted values equal an ordinary least-squares fit's.",
+            "reference_kind": "reference_implementation",
+            "reference": "statsmodels 0.15.0 OLS (Type III by refitting without the column) on NumPy 2.4.6",
+            "method": "compares those quantities for a three-term model on thirteen runs with the reference's",
+            "tolerance": "1e-9 (relative)",
+            "test": "src/analysis/least_squares.rs::statsmodels_reference::a_blocked_fit_with_centre_points_reproduces_statsmodels"
           }
         ],
         "limits": [
-          "One design and model; aliased or rank-deficient requests, saturated models and a residual of exactly zero are covered by unit tests, not compared with the reference."
+          "Two designs and models; aliased or rank-deficient requests, saturated models and a residual of exactly zero are covered by unit tests, not compared with the reference."
         ]
       },
       "performance": {

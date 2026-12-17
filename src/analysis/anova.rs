@@ -239,9 +239,8 @@ pub fn doe_anova(
 
     // Centre points -- runs with every factor at 0 -- are set aside; the
     // effects come from the factorial runs.
-    let is_centre = |row: &[f64]| !row.is_empty() && row.iter().all(|v| v.abs() < 1e-9);
     let (centre_runs, factorial_runs): (Vec<usize>, Vec<usize>) =
-        (0..n).partition(|&run| is_centre(&design.data[run]));
+        (0..n).partition(|&run| design.is_centre_run(run));
     let factorial = DesignMatrix {
         data: factorial_runs
             .iter()
@@ -398,7 +397,7 @@ pub fn doe_anova(
         // share of centre runs.
         if n_c > 0 {
             let centre_in =
-                |runs: &[usize]| runs.iter().filter(|&&r| is_centre(&design.data[r])).count();
+                |runs: &[usize]| runs.iter().filter(|&&r| design.is_centre_run(r)).count();
             if block_runs
                 .iter()
                 .any(|runs| centre_in(runs) * n != n_c * runs.len())
@@ -516,11 +515,7 @@ pub fn doe_anova(
     let curvature_coef = mean_f - mean_c;
     let mut fitted: Vec<f64> = (0..n)
         .map(|run| {
-            let z = if is_centre(&design.data[run]) {
-                0.0
-            } else {
-                1.0
-            };
+            let z = if design.is_centre_run(run) { 0.0 } else { 1.0 };
             block_mean[block_of[run]] + (z - share_f) * curvature_coef
         })
         .collect();
@@ -562,7 +557,11 @@ pub fn doe_anova(
 
 /// Pure error from every group of identical design rows in the same block;
 /// `None` when no design point was run more than once within a block.
-fn pure_error(design: &DesignMatrix, responses: &[f64], block_of: &[usize]) -> Option<PureError> {
+pub(crate) fn pure_error(
+    design: &DesignMatrix,
+    responses: &[f64],
+    block_of: &[usize],
+) -> Option<PureError> {
     let same_point = |a: &[f64], b: &[f64]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
     };

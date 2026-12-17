@@ -586,6 +586,16 @@
             }
           ]
         },
+        "curvature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CurvatureDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "fitted": {
           "items": {
             "format": "double",
@@ -596,6 +606,16 @@
         "intercept": {
           "format": "double",
           "type": "number"
+        },
+        "pure_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PureErrorDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "r_squared": {
           "format": "double",

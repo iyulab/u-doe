@@ -20,7 +20,7 @@
 
 use u_numflow::matrix::Matrix;
 
-use crate::analysis::anova::{f_pvalue, BlockTerm};
+use crate::analysis::anova::{f_pvalue, pure_error, BlockTerm, CurvatureTest, PureError};
 use crate::analysis::has_no_variation;
 use crate::{design::DesignMatrix, error::DoeError};
 
@@ -79,15 +79,23 @@ pub struct LeastSquaresFit {
     /// dropped) on `blocks − 1` degrees of freedom; `None` otherwise. As in
     /// [`doe_anova`](crate::analysis::anova::doe_anova), no F test.
     pub blocks: Option<BlockTerm>,
+    /// Curvature test, when the design has centre points (runs with every
+    /// factor at 0); `None` otherwise. Its sum of squares is Type III --
+    /// adjusted for the terms and the blocks -- and it is tested against the
+    /// pure error, as in [`doe_anova`](crate::analysis::anova::doe_anova).
+    pub curvature: Option<CurvatureTest>,
+    /// Pure error, when some design point was run more than once (within one
+    /// block, when there are blocks); `None` otherwise.
+    pub pure_error: Option<PureError>,
 }
 
 /// Fit the requested terms to two-level coded data by ordinary least squares
 /// and report Type III sums of squares.
 ///
 /// # Arguments
-/// * `design`       — Experimental design matrix, every entry coded ±1. The
-///   runs need not be balanced: a run may be left out and corners may be
-///   replicated unequally.
+/// * `design`       — Experimental design matrix: coded ±1 values, plus any
+///   centre points (runs with every factor at 0). The runs need not be
+///   balanced: a run may be left out and corners may be replicated unequally.
 /// * `responses`    — Observed response values, one per run
 /// * `effect_names` — Terms to fit, e.g. `&["A", "B", "A:B"]`. Interaction
 ///   names join factor names with `":"`; any order is accepted.
@@ -104,6 +112,20 @@ pub struct LeastSquaresFit {
 /// squares are each adjusted for the blocks. Only a term that is constant
 /// within every block is refused: it is confounded with them.
 ///
+/// # Centre points
+///
+/// Centre points add one column, `1` on them and `0` on the corner runs, so
+/// the effects still come from the corner runs alone and the intercept is
+/// still the fitted response of the plane through them. The column's
+/// coefficient is the departure of the centre from that plane, and its Type
+/// III sum of squares is [`LeastSquaresFit::curvature`].
+///
+/// With blocks, curvature is separated from a block shift when at least one
+/// block holds both centre points and corner runs. An experiment extended in
+/// a later session by centre points alone does not do that -- the shift
+/// between the sessions and the curvature are then one contrast, and it is
+/// refused as such; repeating some corner runs with the centre points does.
+///
 /// # Balanced data
 ///
 /// When every requested contrast sums to zero and the contrasts are pairwise
@@ -114,14 +136,16 @@ pub struct LeastSquaresFit {
 ///
 /// [`DoeError::DimensionMismatch`] if `responses.len() != design.run_count()`;
 /// [`DoeError::UnknownEffect`] if a name is not a factor or a `:`-joined
-/// combination of distinct factors; [`DoeError::NotTwoLevelCoded`] if any
-/// entry is not ±1 -- centre points belong in `doe_anova`, which tests them
-/// for curvature, and axial points in [`crate::analysis::rsm::fit_rsm`];
-/// [`DoeError::OverSpecifiedModel`] if the terms and intercept outnumber the
-/// runs; [`DoeError::AliasedEffects`] if the requested columns are linearly
-/// dependent (two aliased terms of a regular fraction, or a contrast that is
-/// constant over the runs kept), so the coefficients are not identifiable --
-/// with `Block` as `second` for a term constant within every block;
+/// combination of distinct factors; [`DoeError::NotTwoLevelCoded`] if a run
+/// is neither coded ±1 nor a centre point -- axial points belong in
+/// [`crate::analysis::rsm::fit_rsm`]; [`DoeError::EmptyInput`] if every run is
+/// a centre point; [`DoeError::OverSpecifiedModel`] if the terms, curvature,
+/// blocks and intercept outnumber the runs; [`DoeError::AliasedEffects`] if
+/// the requested columns are linearly dependent (two aliased terms of a
+/// regular fraction, or a contrast that is constant over the corner runs
+/// kept), so the coefficients are not identifiable -- with `Block` as `second`
+/// for a term the blocks (with the curvature) account for entirely, and with
+/// `first` = `curvature` when no block holds both centre points and corners;
 /// [`DoeError::DimensionMismatch`] (`parameter` = `blocks`) if `blocks` does
 /// not hold one block per run.
 ///
@@ -168,9 +192,24 @@ pub fn fit_least_squares(
     }
     design.check_not_empty()?;
     design.check_shape()?;
-    if let Some((run, factor, value)) = design.two_level_violation() {
-        return Err(DoeError::NotTwoLevelCoded { run, factor, value });
+    // Centre points are set aside: the effects come from the corner runs.
+    let corner_runs: Vec<usize> = (0..n).filter(|&run| !design.is_centre_run(run)).collect();
+    let corners = DesignMatrix {
+        data: corner_runs
+            .iter()
+            .map(|&run| design.data[run].clone())
+            .collect(),
+        factor_names: design.factor_names.clone(),
+    };
+    corners.check_not_empty()?;
+    if let Some((i, factor, value)) = corners.two_level_violation() {
+        return Err(DoeError::NotTwoLevelCoded {
+            run: corner_runs[i],
+            factor,
+            value,
+        });
     }
+    let curvature_df = usize::from(corner_runs.len() < n);
 
     let terms: Vec<Vec<usize>> = effect_names
         .iter()
@@ -193,20 +232,22 @@ pub fn fit_least_squares(
     let n_blocks = block_of.iter().max().map_or(1, |&b| b + 1);
     let block_df = n_blocks - 1;
 
-    // One degree of freedom goes to the mean, one to each term and
-    // `blocks − 1` to the blocks.
+    // One degree of freedom goes to the mean, one to each term, one to the
+    // curvature when there are centre points and `blocks − 1` to the blocks.
     let k = terms.len() + 1;
-    let p = k + block_df;
+    let first_block_column = k + curvature_df;
+    let p = first_block_column + block_df;
     if p > n {
         return Err(DoeError::OverSpecifiedModel {
-            terms: terms.len() + block_df,
+            terms: terms.len() + curvature_df + block_df,
             runs: n,
         });
     }
 
-    // Model matrix: intercept, one product column per term, then the block
-    // columns (sum-to-zero against the first block) -- last, so a term keeps
-    // its column index whether or not there are blocks.
+    // Model matrix: intercept, one product column per term (0 on a centre
+    // run), the curvature column (1 on a centre run), then the block columns
+    // (sum-to-zero against the first block) -- in that order, so a term keeps
+    // its column index whether or not there are centre points or blocks.
     let rows: Vec<Vec<f64>> = (0..n)
         .map(|run| {
             let mut row = Vec::with_capacity(p);
@@ -216,6 +257,9 @@ pub fn fit_least_squares(
                     .iter()
                     .map(|cols| cols.iter().map(|&c| design.get(run, c)).product::<f64>()),
             );
+            if curvature_df == 1 {
+                row.push(if design.is_centre_run(run) { 1.0 } else { 0.0 });
+            }
             row.extend((1..n_blocks).map(|b| match block_of[run] {
                 0 => -1.0,
                 own if own == b => 1.0,
@@ -228,14 +272,16 @@ pub fn fit_least_squares(
     // Linear dependence among the term columns means the coefficients are not
     // identifiable; name the pair (or the constant column) rather than
     // returning a matrix error. Checked on the unblocked columns: a two-block
-    // column is ±1 like a contrast and would pass for one.
-    let term_rows: Vec<&[f64]> = rows.iter().map(|r| &r[..k]).collect();
+    // column is ±1 like a contrast and would pass for one. Checked on the
+    // corner runs: with the curvature column, the centre runs say nothing
+    // about the terms.
+    let term_rows: Vec<&[f64]> = corner_runs.iter().map(|&r| &rows[r][..k]).collect();
     let term_x = Matrix::from_rows(&term_rows);
     let term_xtx = term_x
         .transpose()
         .mul_mat(&term_x)
         .expect("X' is k x n and X is n x k by construction");
-    if let Some((i, j)) = dependent_columns(&term_xtx, n) {
+    if let Some((i, j)) = dependent_columns(&term_xtx, corner_runs.len()) {
         // Column 0 is the mean. It goes second, as `I`, the place every other
         // path in the crate puts it -- a caller reads `second == "I"` as "this
         // term is constant over the runs".
@@ -247,27 +293,51 @@ pub fn fit_least_squares(
         };
         return Err(DoeError::AliasedEffects { first, second });
     }
-    // A term constant within every block lies in the span of the blocks: it is
-    // confounded with them.
+    // A term lies in the span of the blocks and the curvature column -- it is
+    // confounded with the blocks -- when it is constant over the corner runs of
+    // every block and takes the same value in every block that also holds
+    // centre runs. (Centre runs pin such a block's own level, which leaves one
+    // curvature coefficient to carry the term there; a block of corner runs
+    // alone can carry any value.) Without centre runs this is "constant within
+    // every block".
     if n_blocks > 1 {
+        let mut has_centre = vec![false; n_blocks];
+        let mut has_corner = vec![false; n_blocks];
+        for (run, &b) in block_of.iter().enumerate() {
+            if design.is_centre_run(run) {
+                has_centre[b] = true;
+            } else {
+                has_corner[b] = true;
+            }
+        }
         for (idx, name) in effect_names.iter().enumerate() {
             let mut level = vec![None::<f64>; n_blocks];
-            let constant = rows.iter().zip(&block_of).all(|(row, &b)| {
-                let v = row[idx + 1];
-                match level[b] {
-                    None => {
-                        level[b] = Some(v);
-                        true
-                    }
-                    Some(seen) => (seen - v).abs() < 1e-9,
-                }
+            let constant = corner_runs.iter().all(|&run| {
+                let v = rows[run][idx + 1];
+                let seen = level[block_of[run]].get_or_insert(v);
+                (*seen - v).abs() < 1e-9
             });
-            if constant {
+            let mut pinned = (0..n_blocks)
+                .filter(|&b| has_centre[b])
+                .filter_map(|b| level[b]);
+            let same = match pinned.next() {
+                None => true,
+                Some(first) => pinned.all(|v| (v - first).abs() < 1e-9),
+            };
+            if constant && same {
                 return Err(DoeError::AliasedEffects {
                     first: name.to_string(),
                     second: "Block".to_string(),
                 });
             }
+        }
+        // Centre runs and corner runs never in one block: the curvature
+        // contrast is a block contrast.
+        if curvature_df == 1 && !(0..n_blocks).any(|b| has_centre[b] && has_corner[b]) {
+            return Err(DoeError::AliasedEffects {
+                first: "curvature".to_string(),
+                second: "Block".to_string(),
+            });
         }
     }
 
@@ -338,15 +408,19 @@ pub fn fit_least_squares(
         }),
         Some(_) => {
             let c_bb = Matrix::from_rows(
-                &(k..p)
-                    .map(|i| (k..p).map(|j| xtx_inv.get(i, j)).collect::<Vec<f64>>())
+                &(first_block_column..p)
+                    .map(|i| {
+                        (first_block_column..p)
+                            .map(|j| xtx_inv.get(i, j))
+                            .collect::<Vec<f64>>()
+                    })
                     .collect::<Vec<_>>()
                     .iter()
                     .map(Vec::as_slice)
                     .collect::<Vec<_>>(),
             );
             let c_bb_inv = c_bb.inverse().map_err(|_| DoeError::SingularModel)?;
-            let b_b = &beta[k..p];
+            let b_b = &beta[first_block_column..p];
             let ss = c_bb_inv
                 .mul_vec(b_b)
                 .expect("(C_BB)^-1 is square in the block columns")
@@ -362,6 +436,22 @@ pub fn fit_least_squares(
             })
         }
     };
+
+    let pure_error = pure_error(design, responses, &block_of);
+    let curvature = (curvature_df == 1).then(|| {
+        let ss = beta[k] * beta[k] / xtx_inv.get(k, k);
+        let f_statistic = pure_error
+            .filter(|pe| pe.sum_of_squares > 0.0)
+            .map(|pe| ss / (pe.sum_of_squares / pe.df as f64));
+        CurvatureTest {
+            sum_of_squares: ss,
+            df: 1,
+            f_statistic,
+            p_value: f_statistic
+                .zip(pure_error)
+                .map(|(f, pe)| f_pvalue(f, 1, pe.df)),
+        }
+    });
 
     let r_squared = if !has_no_variation(total_ss, responses) {
         1.0 - residual_ss / total_ss
@@ -387,6 +477,8 @@ pub fn fit_least_squares(
         fitted,
         residuals,
         blocks: block_term,
+        curvature,
+        pure_error,
     })
 }
 
@@ -464,6 +556,159 @@ mod tests {
             message.contains("aliased with the overall mean"),
             "{message}"
         );
+    }
+
+    /// A replicated 2^2 in session 0; in session 1 three centre runs and,
+    /// when `corners_again`, two corner runs. `y = 50 + 3A + 2B + e`, the
+    /// second session `shift` higher and the centre `curvature` off the plane.
+    fn extended(
+        shift: f64,
+        curvature: f64,
+        corners_again: bool,
+    ) -> (DesignMatrix, Vec<f64>, Vec<usize>) {
+        let corners = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+        let mut runs: Vec<([f64; 2], usize)> = Vec::new();
+        runs.extend(corners.iter().chain(&corners).map(|&c| (c, 0)));
+        runs.extend([([0.0, 0.0], 1); 3]);
+        if corners_again {
+            runs.extend([(corners[0], 1), (corners[3], 1)]);
+        }
+        let noise = [
+            0.3, -0.3, 0.2, -0.2, -0.1, 0.1, 0.25, -0.25, 0.1, -0.1, 0.0, 0.15, -0.05,
+        ];
+        let y = runs
+            .iter()
+            .zip(noise)
+            .map(|((r, b), e)| {
+                let centre = if r[0] == 0.0 { curvature } else { 0.0 };
+                50.0 + 3.0 * r[0] + 2.0 * r[1] + shift * *b as f64 + centre + e
+            })
+            .collect();
+        let design = DesignMatrix {
+            data: runs.iter().map(|(r, _)| r.to_vec()).collect(),
+            factor_names: vec!["A".into(), "B".into()],
+        };
+        (design, y, runs.iter().map(|&(_, b)| b).collect())
+    }
+
+    /// The shift between two sessions goes to the blocks, not the curvature,
+    /// once a session holds both kinds of run.
+    #[test]
+    fn a_session_shift_does_not_reach_the_curvature() {
+        let at = |shift: f64, curvature: f64| {
+            let (d, y, b) = extended(shift, curvature, true);
+            fit_least_squares(&d, &y, &["A", "B"], Some(&b)).unwrap()
+        };
+        let (still, shifted) = (at(0.0, 0.0), at(4.0, 0.0));
+        let ss = |f: &LeastSquaresFit| f.curvature.expect("centre points").sum_of_squares;
+        assert!(close(ss(&still), ss(&shifted)));
+        assert!(close(still.residual_ss, shifted.residual_ss));
+        assert!(shifted.curvature.unwrap().p_value.unwrap() > 0.05);
+        assert!(
+            shifted.blocks.unwrap().sum_of_squares
+                > 100.0 * still.blocks.unwrap().sum_of_squares.max(0.1)
+        );
+        assert!(at(4.0, 2.0).curvature.unwrap().p_value.unwrap() < 1e-4);
+        // Without the blocks the shift does land there.
+        let (d, y, _) = extended(4.0, 0.0, true);
+        let unblocked = fit_least_squares(&d, &y, &["A", "B"], None).unwrap();
+        assert!(ss(&unblocked) > 10.0);
+    }
+
+    /// Centre points alone in the second session: one contrast, two names.
+    #[test]
+    fn curvature_confounded_with_the_blocks_is_refused_by_name() {
+        let (d, y, b) = extended(4.0, 0.0, false);
+        let err = fit_least_squares(&d, &y, &["A", "B"], Some(&b)).map(|f| f.intercept);
+        assert_eq!(
+            err,
+            Err(DoeError::AliasedEffects {
+                first: "curvature".into(),
+                second: "Block".into(),
+            })
+        );
+    }
+
+    /// The low level of A in one session, the high level in the other. Centre
+    /// runs in one session leave A in the span of the blocks and the curvature;
+    /// centre runs in both separate the sessions, and A with them.
+    #[test]
+    fn a_factor_split_over_the_blocks_needs_centre_points_in_both() {
+        let fit = |centre_blocks: &[usize]| {
+            let mut data = Vec::new();
+            let mut blocks = Vec::new();
+            for (b, a) in [(0, -1.0), (1, 1.0)] {
+                for v in [-1.0, 1.0, -1.0, 1.0] {
+                    data.push(vec![a, v]);
+                    blocks.push(b);
+                }
+            }
+            for &b in centre_blocks {
+                data.push(vec![0.0, 0.0]);
+                blocks.push(b);
+            }
+            let y: Vec<f64> = data
+                .iter()
+                .zip(&blocks)
+                .enumerate()
+                .map(|(i, (r, &b))| 50.0 + 3.0 * r[0] + 4.0 * b as f64 + 0.01 * (i % 3) as f64)
+                .collect();
+            let design = DesignMatrix {
+                data,
+                factor_names: vec!["A".into(), "B".into()],
+            };
+            fit_least_squares(&design, &y, &["A", "B"], Some(&blocks))
+        };
+        for one_sided in [&[][..], &[0, 0], &[1, 1]] {
+            assert!(matches!(
+                fit(one_sided),
+                Err(DoeError::AliasedEffects { first, second }) if first == "A" && second == "Block"
+            ));
+        }
+        let both = fit(&[0, 1]).unwrap();
+        assert!((both.terms[0].coefficient - 3.0).abs() < 0.05);
+    }
+
+    /// On balanced data with centre points -- blocked in proportion or not --
+    /// every quantity the two analyses share agrees.
+    #[test]
+    fn centre_points_agree_with_doe_anova_on_balanced_data() {
+        let base = full_factorial(2).unwrap();
+        let mut data = Vec::new();
+        let mut blocks = Vec::new();
+        for b in 0..2 {
+            data.extend(base.data.iter().cloned());
+            data.extend([vec![0.0, 0.0], vec![0.0, 0.0]]);
+            blocks.extend([b; 6]);
+        }
+        let design = DesignMatrix {
+            data,
+            factor_names: base.factor_names,
+        };
+        let y = [
+            45.1, 51.3, 48.8, 55.2, 51.9, 52.3, 47.0, 52.6, 51.1, 56.9, 53.4, 54.2,
+        ];
+        for blocks in [None, Some(blocks.as_slice())] {
+            let anova = doe_anova(&design, &y, &["A", "B", "A:B"], blocks).unwrap();
+            let fit = fit_least_squares(&design, &y, &["A", "B", "A:B"], blocks).unwrap();
+            for (a, f) in anova.effects.iter().zip(&fit.terms) {
+                assert!(close(a.sum_of_squares, f.sum_of_squares), "{}", a.name);
+                assert!(close(a.p_value.unwrap(), f.p_value.unwrap()));
+            }
+            let (a, f) = (anova.curvature.unwrap(), fit.curvature.unwrap());
+            assert!(close(a.sum_of_squares, f.sum_of_squares));
+            assert!(close(a.f_statistic.unwrap(), f.f_statistic.unwrap()));
+            assert!(close(a.p_value.unwrap(), f.p_value.unwrap()));
+            assert_eq!(anova.pure_error, fit.pure_error);
+            assert_eq!(anova.residual_df, fit.residual_df);
+            assert!(close(anova.residual_ss, fit.residual_ss));
+            for (a, f) in anova.fitted.iter().zip(&fit.fitted) {
+                assert!(close(*a, *f));
+            }
+            if let (Some(a), Some(f)) = (anova.blocks, fit.blocks) {
+                assert!(close(a.sum_of_squares, f.sum_of_squares));
+            }
+        }
     }
 
     fn close(a: f64, b: f64) -> bool {
@@ -628,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_terms_centre_points_and_overspecified_models() {
+    fn rejects_unknown_terms_axial_points_and_overspecified_models() {
         let design = full_factorial(2).unwrap();
         let y = vec![1.0, 2.0, 3.0, 4.0];
         assert!(matches!(
@@ -645,11 +890,25 @@ mod tests {
             // after the mean. `terms` counts the terms, not the mean.
             Err(DoeError::OverSpecifiedModel { terms: 4, runs: 4 })
         ));
-        let mut centred = design.clone();
-        centred.data.push(vec![0.0, 0.0]);
+        // An axial point after a centre point, in the caller's run numbering.
+        let mut axial = design.clone();
+        axial.data.push(vec![0.0, 0.0]);
+        axial.data.push(vec![0.0, 1.0]);
         assert!(matches!(
-            fit_least_squares(&centred, &[1.0, 2.0, 3.0, 4.0, 2.5], &["A"], None),
-            Err(DoeError::NotTwoLevelCoded { run: 4, .. })
+            fit_least_squares(&axial, &[1.0, 2.0, 3.0, 4.0, 2.5, 2.0], &["A"], None),
+            Err(DoeError::NotTwoLevelCoded {
+                run: 5,
+                factor: 0,
+                ..
+            })
+        ));
+        let centres = DesignMatrix {
+            data: vec![vec![0.0, 0.0]; 3],
+            factor_names: design.factor_names.clone(),
+        };
+        assert!(matches!(
+            fit_least_squares(&centres, &[1.0, 2.0, 3.0], &["A"], None),
+            Err(DoeError::EmptyInput { .. })
         ));
         assert!(matches!(
             fit_least_squares(&design, &[1.0, 2.0], &["A"], None),
@@ -1020,5 +1279,72 @@ mod blocks {
                 runs: 15
             })
         ));
+    }
+
+    /// A 2^2 replicated in one session and extended in a second by three centre
+    /// runs and two corners: unbalanced, blocks and curvature both in the model.
+    #[test]
+    fn a_blocked_fit_with_centre_points_reproduces_statsmodels() {
+        let corners = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+        let mut data: Vec<Vec<f64>> = corners.iter().chain(&corners).map(|c| c.to_vec()).collect();
+        data.extend(vec![vec![0.0, 0.0]; 3]);
+        data.extend([corners[0].to_vec(), corners[3].to_vec()]);
+        let design = DesignMatrix {
+            data,
+            factor_names: vec!["A".into(), "B".into()],
+        };
+        let blocks = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+        let y = [
+            45.31, 50.72, 49.18, 54.83, 44.87, 51.14, 49.26, 54.71, 58.35, 57.92, 58.11, 49.02,
+            58.97,
+        ];
+        let fit = fit_least_squares(&design, &y, &["A", "B", "A:B"], Some(&blocks)).unwrap();
+        assert!(close(fit.intercept, 52.035000000000046));
+        // coefficient, standard error, t, Type III SS, p
+        let want = [
+            (
+                2.8699999999999877,
+                0.0682003642405208,
+                42.08188668726781,
+                79.07423999999997,
+                1.1162932129892092e-09,
+            ),
+            (
+                2.0149999999999992,
+                0.06820036424052077,
+                29.545296750817073,
+                38.97815999999999,
+                1.3108839325569597e-08,
+            ),
+            (
+                -0.07249999999999837,
+                0.07470975584920388,
+                -0.9704221246062464,
+                0.0420499999999997,
+                0.3641645233160773,
+            ),
+        ];
+        for (t, (b, se, tv, ss, p)) in fit.terms.iter().zip(want) {
+            assert!(close(t.coefficient, b), "{}", t.name);
+            assert!(close(t.std_error.unwrap(), se), "{}", t.name);
+            assert!(close(t.t_statistic.unwrap(), tv), "{}", t.name);
+            assert!(close(t.sum_of_squares, ss), "{}", t.name);
+            assert!(close(t.p_value.unwrap(), p), "{}", t.name);
+        }
+        let curvature = fit.curvature.unwrap();
+        assert!(close(curvature.sum_of_squares, 17.19321811594203));
+        assert!(close(curvature.f_statistic.unwrap(), 357.8606915899099));
+        assert!(close(curvature.p_value.unwrap(), 1.4099455287415577e-06));
+        let pure = fit.pure_error.unwrap();
+        assert!(close(pure.sum_of_squares, 0.288266666666669));
+        assert_eq!(pure.df, 6);
+        let block = fit.blocks.unwrap();
+        assert!(close(block.sum_of_squares, 22.032300000000014));
+        assert_eq!((block.df, fit.residual_df), (1, 7));
+        assert!(close(fit.residual_ss, 0.31256666666666827));
+        assert!(close(fit.r_squared, 0.998943336736992));
+        assert!(close(fit.r_squared_adj, 0.9981885772634148));
+        assert!(close(fit.fitted[8], 58.1266666666667));
+        assert!(close(fit.fitted[12], 58.88000000000002));
     }
 }

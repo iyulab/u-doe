@@ -446,7 +446,22 @@ Each term's `sum_of_squares` is the increase in the residual sum of squares when
 
 `blocks` (optional) is the block of each run, as in `doe_anova` — but here the terms need not be orthogonal to the blocks (blocks of unequal size, a run lost from one): every term's Type III sum of squares is adjusted for the blocks, and the result's `blocks` is `{ sum_of_squares, df, mean_square }`, the rise in the residual when the blocks are dropped (`null` without `blocks`). The intercept is then the average of the block means at the centre of the design.
 
-Errors: a value other than `-1`/`+1` (centre points belong in `doe_anova`, which tests them for curvature; axial points in `fit_rsm`); requested terms whose columns coincide over the runs kept, or a term that is constant over them (aliased with the mean), or constant within every block (`aliased_effects` with `second: "Block"`); more terms plus blocks plus intercept than runs.
+Centre points (runs with every factor at 0) are accepted, balanced or not: `curvature: { sum_of_squares, df: 1, f_statistic, p_value }` is the departure of the centre from the plane through the corner runs, adjusted for the terms and the blocks, tested against `pure_error: { sum_of_squares, df }` as in `doe_anova`. **Extending an experiment in a second session**: centre points alone cannot tell curvature from the shift between the sessions, and with `blocks` that is refused (`aliased_effects`, `first: "curvature"`, `second: "Block"`). Repeat some corner runs in the second session with them, and the two are estimated apart:
+
+```js
+import { fit_least_squares } from '@iyulab/u-doe';
+
+const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+const runs = [...corners, ...corners, [0, 0], [0, 0], [0, 0], [-1, -1], [1, 1]];
+const session = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+const noise = [0.3, -0.3, 0.2, -0.2, -0.1, 0.1, 0.25, -0.25, 0.1, -0.1, 0, 0.15, -0.05];
+// A flat response; everything in the second session reads 4 higher.
+const yield_ = runs.map(([a, b], i) => 50 + 3 * a + 2 * b + 4 * session[i] + noise[i]);
+const fit = fit_least_squares(runs, yield_, ['A', 'B'], ['A', 'B'], session);
+console.log(fit.curvature.p_value > 0.05, fit.blocks.sum_of_squares > 10); // true true
+```
+
+Errors: a run that is neither coded `-1`/`+1` nor a centre point (axial points belong in `fit_rsm`); requested terms whose columns coincide over the corner runs kept, or a term that is constant over them (aliased with the mean), or one the blocks account for entirely, such as a term constant within every block (`aliased_effects` with `second: "Block"`); more terms plus curvature plus blocks plus intercept than runs.
 
 **Output:**
 ```json
@@ -454,7 +469,7 @@ Errors: a value other than `-1`/`+1` (centre points belong in `doe_anova`, which
   "terms": [{ "name": "A", "coefficient": 5.1, "effect": 10.2, "std_error": 0.14, "t_statistic": 36.4,
               "sum_of_squares": 398.1, "df": 1, "mean_square": 398.1, "f_statistic": 1325.0, "p_value": 0.0 }],
   "residual_ss": 3.0, "residual_df": 10, "total_ss": 1210.4, "r_squared": 0.997, "r_squared_adj": 0.996,
-  "fitted": [40.9, 51.1, ...], "residuals": [0.2, -0.1, ...], "blocks": null }
+  "fitted": [40.9, 51.1, ...], "residuals": [0.2, -0.1, ...], "blocks": null, "curvature": null, "pure_error": null }
 ```
 
 #### `signal_to_noise(responses, goal) -> [f64]`

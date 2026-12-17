@@ -43,6 +43,17 @@ const f3 = m.full_factorial(3)
 e = refusal(() => m.fit_least_squares(f3.data.filter((r) => r[2] > 0), [1, 2, 3, 5], f3.factor_names, f3.factor_names))
 ok(e.code === 'aliased_effects' && e.first === 'C' && e.second === 'I', `code=${e.code} first=${e.first} second=${e.second}`)
 
+// Centre points in a second session: curvature apart from the session shift when
+// the session repeats some corners, refused by name when it does not.
+const cr = [[-1, -1], [1, -1], [-1, 1], [1, 1]]
+const ext = [...cr, ...cr, [0, 0], [0, 0], [0, 0], cr[0], cr[3]]
+const extY = [45.31, 50.72, 49.18, 54.83, 44.87, 51.14, 49.26, 54.71, 58.35, 57.92, 58.11, 49.02, 58.97]
+const extB = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+const ef = m.fit_least_squares(ext, extY, ['A', 'B'], ['A', 'B', 'A:B'], extB)
+ok(Math.abs(ef.curvature.sum_of_squares - 17.19321811594203) < 1e-9 && ef.pure_error.df === 6, `curvature=${JSON.stringify(ef.curvature)}`)
+e = refusal(() => m.fit_least_squares(ext.slice(0, 11), extY.slice(0, 11), ['A', 'B'], ['A', 'B'], extB.slice(0, 11)))
+ok(e.code === 'aliased_effects' && e.first === 'curvature' && e.second === 'Block', `code=${e.code} first=${e.first} second=${e.second}`)
+
 // Blocks: generate, randomize within blocks, analyse; a confounded effect is
 // refused naming the block, and an absent block term is null.
 const bl = m.blocked_factorial(3, 2)

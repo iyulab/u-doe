@@ -219,6 +219,12 @@ impl DesignMatrix {
         None
     }
 
+    /// Whether a run is a centre point: every factor at 0.
+    pub(crate) fn is_centre_run(&self, run: usize) -> bool {
+        let row = &self.data[run];
+        !row.is_empty() && row.iter().all(|v| v.abs() < 1e-9)
+    }
+
     /// Refuses a design with no runs or no factors: there is nothing to
     /// analyse. It is reachable -- `data` and `factor_names` are public fields
     /// and the WebAssembly bindings fill them straight from caller input, so

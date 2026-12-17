@@ -448,7 +448,9 @@ impl std::fmt::Display for DoeError {
                  expected -1 or +1. Effects are estimated from contrasts formed by \
                  multiplying factor columns, which is only defined for two-level runs. \
                  Centre points (every factor 0) are accepted by \
-                 `analysis::anova::doe_anova`, which tests them for curvature; a design \
+                 `analysis::anova::doe_anova` and \
+                 `analysis::least_squares::fit_least_squares`, which test them for \
+                 curvature; a design \
                  with axial or three-level points (central composite, Box-Behnken, \
                  definitive screening) must be fitted with `analysis::rsm::fit_rsm`"
             ),

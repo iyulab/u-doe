@@ -7,8 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `fit_least_squares` takes centre points (runs with every factor at 0), balanced or not: one curvature column, so the
+  effects still come from the corner runs, and `LeastSquaresFit::curvature` -- a Type III sum of squares, adjusted for
+  the terms and the blocks and tested against `LeastSquaresFit::pure_error`. With blocks this separates curvature from
+  the shift between two sessions when some block holds both centre points and corner runs; when none does, the two are
+  one contrast and it is refused as `AliasedEffects { first: "curvature", second: "Block" }`. WebAssembly: `curvature`
+  and `pure_error` in the result.
+
 ### Changed
 
+- **Breaking** `LeastSquaresFit` has two new fields, `curvature` and `pure_error`.
+- **Breaking** `fit_least_squares` no longer refuses a design with centre points as `NotTwoLevelCoded`; a design of
+  centre points alone is `EmptyInput`. A term that only the blocks and the curvature together account for is refused as
+  `AliasedEffects` with `Block`.
 - Requires u-numflow 0.17, whose F and t tail functions keep their digits at large degrees of freedom (the p-values behind the ANOVA and effect tests).
 
 ## [0.26.0] - 2026-11-09
