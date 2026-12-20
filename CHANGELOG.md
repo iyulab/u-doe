@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-20
+
 ### Fixed
 
 - `fit_least_squares` and `doe_anova` no longer test effects against rounding error when the model reproduces the
