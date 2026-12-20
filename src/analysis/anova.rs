@@ -6,7 +6,7 @@
 //! Reference: Montgomery, D.C. (2019). *Introduction to Statistical Quality
 //! Control*, 8th ed., Section 6.4. Wiley.
 
-use crate::analysis::has_no_variation;
+use crate::analysis::{error_sum_of_squares, has_no_variation};
 use crate::{design::DesignMatrix, error::DoeError};
 
 /// One row in the ANOVA table.
@@ -86,6 +86,7 @@ pub struct DoeAnovaResult {
     pub effects: Vec<EffectRow>,
     /// Residual (error) sum of squares: what neither the effects, the
     /// curvature term nor the blocks account for. It includes the pure error.
+    /// Exactly 0 when it is no larger than the rounding error of the fit.
     pub residual_ss: f64,
     /// Residual degrees of freedom.
     pub residual_df: usize,
@@ -103,7 +104,8 @@ pub struct DoeAnovaResult {
     /// the grand mean.
     pub fitted: Vec<f64>,
     /// `responses[i] - fitted[i]` for each run. Their squares sum to
-    /// [`residual_ss`](Self::residual_ss); they are what a residuals-versus-
+    /// [`residual_ss`](Self::residual_ss) (rounding error in an exact fit,
+    /// where that is 0); they are what a residuals-versus-
     /// fitted or normal probability plot needs.
     pub residuals: Vec<f64>,
     /// Curvature test, when the design has centre points (runs with every
@@ -444,13 +446,42 @@ pub fn doe_anova(
     }
 
     let model_ss: f64 = selected.iter().map(|e| e.sum_of_squares).sum();
+    // With orthogonal, balanced contrasts the least-squares coefficient of each
+    // term is half its effect, so no matrix solve is needed. Unblocked, centre
+    // runs are fitted at their own mean and factorial runs at the factorial
+    // mean plus the effects -- that is what the curvature term fits. A block
+    // shifts every run of it by its mean's departure from the grand mean: the
+    // curvature regressor (1 on factorial runs, 0 on centre runs) is centred
+    // at its overall share, which the guard above made its share in every
+    // block too.
+    let share_f = n_f as f64 / n as f64;
+    let curvature_coef = mean_f - mean_c;
+    let mut fitted: Vec<f64> = (0..n)
+        .map(|run| {
+            let z = if design.is_centre_run(run) { 0.0 } else { 1.0 };
+            block_mean[block_of[run]] + (z - share_f) * curvature_coef
+        })
+        .collect();
+    for (i, &run) in factorial_runs.iter().enumerate() {
+        fitted[run] += selected
+            .iter()
+            .zip(contrasts.iter())
+            .map(|(e, c)| e.estimate / 2.0 * c[i])
+            .sum::<f64>();
+    }
+    let residuals: Vec<f64> = responses
+        .iter()
+        .zip(fitted.iter())
+        .map(|(y, f)| y - f)
+        .collect();
+
     // The total splits exactly into the effects (within the factorial runs),
     // the curvature (between the factorial and centre means), the blocks and
     // the rest -- mutually orthogonal by the guards above, so none needs
-    // adjusting for another. With the coding, aliasing, orthogonality and
-    // degrees-of-freedom guards, what is clamped here is float noise, not a
-    // structural overflow.
-    let residual_ss = (total_ss - model_ss - curvature_ss - block_ss).max(0.0);
+    // adjusting for another. The rest is summed from the residuals, not taken
+    // as the total less the other terms: that difference carries the rounding
+    // error of the total, far more than the residuals' own.
+    let residual_ss = error_sum_of_squares(residuals.iter().map(|r| r * r).sum(), responses);
     let residual_df = total_df - model_df - curvature_df - block_df;
     // No residual degrees of freedom, or nothing left over: no error estimate
     // to test the effects against.
@@ -502,35 +533,6 @@ pub fn doe_anova(
     } else {
         r_squared
     };
-
-    // With orthogonal, balanced contrasts the least-squares coefficient of each
-    // term is half its effect, so no matrix solve is needed. Unblocked, centre
-    // runs are fitted at their own mean and factorial runs at the factorial
-    // mean plus the effects -- that is what the curvature term fits. A block
-    // shifts every run of it by its mean's departure from the grand mean: the
-    // curvature regressor (1 on factorial runs, 0 on centre runs) is centred
-    // at its overall share, which the guard above made its share in every
-    // block too.
-    let share_f = n_f as f64 / n as f64;
-    let curvature_coef = mean_f - mean_c;
-    let mut fitted: Vec<f64> = (0..n)
-        .map(|run| {
-            let z = if design.is_centre_run(run) { 0.0 } else { 1.0 };
-            block_mean[block_of[run]] + (z - share_f) * curvature_coef
-        })
-        .collect();
-    for (i, &run) in factorial_runs.iter().enumerate() {
-        fitted[run] += selected
-            .iter()
-            .zip(contrasts.iter())
-            .map(|(e, c)| e.estimate / 2.0 * c[i])
-            .sum::<f64>();
-    }
-    let residuals: Vec<f64> = responses
-        .iter()
-        .zip(fitted.iter())
-        .map(|(y, f)| y - f)
-        .collect();
 
     Ok(DoeAnovaResult {
         effects,
@@ -590,7 +592,7 @@ pub(crate) fn pure_error(
         df += group.len() - 1;
     }
     (df > 0).then_some(PureError {
-        sum_of_squares: ss,
+        sum_of_squares: error_sum_of_squares(ss, responses),
         df,
     })
 }

@@ -21,7 +21,7 @@
 use u_numflow::matrix::Matrix;
 
 use crate::analysis::anova::{f_pvalue, pure_error, BlockTerm, CurvatureTest, PureError};
-use crate::analysis::has_no_variation;
+use crate::analysis::{error_sum_of_squares, has_no_variation};
 use crate::{design::DesignMatrix, error::DoeError};
 
 /// One term of a least-squares fit.
@@ -59,7 +59,9 @@ pub struct LeastSquaresFit {
     pub intercept: f64,
     /// One entry per requested term, in the order requested.
     pub terms: Vec<LeastSquaresTerm>,
-    /// Residual sum of squares.
+    /// Residual sum of squares. Exactly 0 when it is no larger than the
+    /// rounding error of the fit: the model reproduces the responses, and there
+    /// is no error to test against.
     pub residual_ss: f64,
     /// Residual degrees of freedom: `n − terms − 1`, less the block degrees of
     /// freedom when there are blocks.
@@ -360,7 +362,7 @@ pub fn fit_least_squares(
         .map(|row| row.iter().zip(&beta).map(|(x, b)| x * b).sum())
         .collect();
     let residuals: Vec<f64> = responses.iter().zip(&fitted).map(|(y, f)| y - f).collect();
-    let residual_ss: f64 = residuals.iter().map(|r| r * r).sum();
+    let residual_ss = error_sum_of_squares(residuals.iter().map(|r| r * r).sum(), responses);
     let residual_df = n - p;
     let grand_mean = responses.iter().sum::<f64>() / n as f64;
     let total_ss: f64 = responses.iter().map(|&y| (y - grand_mean).powi(2)).sum();
@@ -531,6 +533,67 @@ mod tests {
     use crate::analysis::anova::doe_anova;
     use crate::analysis::effects::estimate_effects;
     use crate::design::factorial::{fractional_factorial, full_factorial};
+
+    /// Responses the model reproduces exactly leave rounding error in the
+    /// residual. It is not an error estimate: no F, no p, in either analysis.
+    #[test]
+    fn an_exact_fit_is_not_tested_against_rounding_error() {
+        let design = full_factorial(3).unwrap();
+        let exact = |mean: f64, a: f64, b: f64, c: f64, ab: f64| -> Vec<f64> {
+            let at = |r: &Vec<f64>| mean + a * r[0] + b * r[1] + c * r[2] + ab * r[0] * r[1];
+            design.data.iter().map(at).collect()
+        };
+        let names = ["A", "B", "C", "A:B", "A:C", "B:C"];
+        for y in [
+            exact(0.31, 0.07, 0.023, -0.011, 0.013),
+            exact(1e6, 0.3, 0.1, 0.0, 0.0),
+            exact(50.0, 3.0, 2.0, 1.0, 1.0),
+        ] {
+            let ls = fit_least_squares(&design, &y, &names, None).unwrap();
+            assert_eq!((ls.residual_ss, ls.residual_df), (0.0, 1));
+            assert!(ls.terms.iter().all(|t| t.f_statistic.is_none()
+                && t.p_value.is_none()
+                && t.t_statistic.is_none()));
+            let anova = doe_anova(&design, &y, &names, None).unwrap();
+            assert_eq!(anova.residual_ss, 0.0);
+            assert!(anova.effects.iter().all(|e| e.p_value.is_none()));
+        }
+    }
+
+    /// An error far below the effects but above rounding is still an error.
+    #[test]
+    fn a_tiny_real_error_is_still_tested_against() {
+        let design = full_factorial(3).unwrap();
+        let y: Vec<f64> = design
+            .data
+            .iter()
+            .enumerate()
+            .map(|(i, r)| 1e6 + 0.3 * r[0] + if i % 3 == 0 { 1e-6 } else { 0.0 })
+            .collect();
+        let ls = fit_least_squares(&design, &y, &["A", "B"], None).unwrap();
+        let anova = doe_anova(&design, &y, &["A", "B"], None).unwrap();
+        assert!(ls.terms[0].p_value.unwrap() < 1e-12);
+        let relative = (ls.residual_ss - anova.residual_ss).abs() / ls.residual_ss;
+        assert!(ls.residual_ss > 1e-13 && relative < 1e-3, "{relative}");
+    }
+
+    /// Replicates whose mean rounds (three runs at 0.1 + 0.2) are no pure
+    /// error, so the curvature has nothing to be tested against.
+    #[test]
+    fn identical_replicates_are_no_pure_error() {
+        let mut data = full_factorial(2).unwrap().data;
+        data.extend(vec![vec![0.0, 0.0]; 3]);
+        let design = DesignMatrix {
+            data,
+            factor_names: vec!["A".into(), "B".into()],
+        };
+        let y = [0.1, 0.2, 0.3, 0.45, 0.7 + 0.1, 0.7 + 0.1, 0.8];
+        let ls = fit_least_squares(&design, &y, &["A", "B"], None).unwrap();
+        assert_eq!(ls.pure_error.unwrap().sum_of_squares, 0.0);
+        assert_eq!(ls.curvature.unwrap().p_value, None);
+        assert!(ls.residual_ss > 0.0);
+        assert!(ls.terms[0].p_value.is_some());
+    }
 
     /// A 2^3 with the four runs at C = -1 left out: C is constant over the runs
     /// kept. The mean goes second, so the message says what happened.

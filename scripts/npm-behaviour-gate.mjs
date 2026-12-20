@@ -49,6 +49,12 @@ const cr = [[-1, -1], [1, -1], [-1, 1], [1, 1]]
 const ext = [...cr, ...cr, [0, 0], [0, 0], [0, 0], cr[0], cr[3]]
 const extY = [45.31, 50.72, 49.18, 54.83, 44.87, 51.14, 49.26, 54.71, 58.35, 57.92, 58.11, 49.02, 58.97]
 const extB = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+// an exact fit has no error to test against: rounding error is not one
+for (const fn of ['fit_least_squares', 'doe_anova']) {
+  const exact = m[fn](f3.data, f3.data.map(([a, b, c]) => 0.31 + 0.07 * a + 0.023 * b - 0.011 * c + 0.013 * a * b), f3.factor_names, ['A', 'B', 'C', 'A:B', 'A:C', 'B:C'])
+  ok(exact.residual_ss === 0 && exact.residual_df === 1, `${fn} exact fit: residual_ss ${exact.residual_ss}`)
+  ok((exact.terms ?? exact.effects).every((t) => t.f_statistic === null && t.p_value === null), `${fn} exact fit: F and p must be null`)
+}
 const ef = m.fit_least_squares(ext, extY, ['A', 'B'], ['A', 'B', 'A:B'], extB)
 ok(Math.abs(ef.curvature.sum_of_squares - 17.19321811594203) < 1e-9 && ef.pure_error.df === 6, `curvature=${JSON.stringify(ef.curvature)}`)
 e = refusal(() => m.fit_least_squares(ext.slice(0, 11), extY.slice(0, 11), ['A', 'B'], ['A', 'B'], extB.slice(0, 11)))

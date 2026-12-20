@@ -14,6 +14,26 @@ pub(crate) fn has_no_variation(total_ss: f64, responses: &[f64]) -> bool {
     total_ss <= 1e-20 * size
 }
 
+/// An error sum of squares, or 0 when it is no larger than the rounding error
+/// of computing it: a model that reproduces the responses exactly leaves
+/// rounding error behind, and an F test against that calls every term
+/// significant.
+///
+/// Rounding scales with the responses themselves, not with their variation --
+/// the mean is subtracted -- and accumulates with the number of runs: over
+/// exact fits of 4 to 1028 runs (balanced or not, with centre points and
+/// blocks) the root of the sum of squares stayed below `1.5 √n · ε · √Σy²`.
+/// The limit is about ten times that.
+pub(crate) fn error_sum_of_squares(ss: f64, responses: &[f64]) -> f64 {
+    let size: f64 = responses.iter().map(|y| y * y).sum();
+    let relative = 16.0 * f64::EPSILON;
+    if ss <= relative * relative * responses.len() as f64 * size {
+        0.0
+    } else {
+        ss
+    }
+}
+
 #[cfg(test)]
 mod unit_invariance {
     use crate::analysis::anova::doe_anova;

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `fit_least_squares` and `doe_anova` no longer test effects against rounding error when the model reproduces the
+  responses exactly: `residual_ss` is 0 and F, t and p are absent (`null`), where they reported p-values around 1e-16.
+  The same holds for `pure_error` and the curvature test. The limit scales with the responses and the number of runs
+  (16 √n · ε relative to the root sum of squares of the responses); an error above it is tested as before.
+- `doe_anova` sums `residual_ss` from the residuals instead of subtracting the other terms from the total, which lost
+  the small residuals of a close fit to cancellation.
+
 ## [0.27.0] - 2026-12-17
 
 ### Added
