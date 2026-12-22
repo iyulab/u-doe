@@ -4,9 +4,10 @@ Design of Experiments (DOE) library for Rust — classical design generation, ef
 
 ## Features
 
-- **Design Generation**: Full factorial (2^k), fractional factorial (2^(k-p)), Plackett-Burman screening, Central Composite Design (CCD), Box-Behnken, Taguchi orthogonal arrays, Definitive Screening Design (DSD)
+- **Design Generation**: Full factorial (2^k), fractional factorial (2^(k-p)), Plackett-Burman screening, Central Composite Design (CCD), Box-Behnken, Taguchi orthogonal arrays, Definitive Screening Design (DSD), mixture designs (simplex lattice, simplex centroid)
 - **Analysis**: Effect estimation (main effects + 2FI), half-normal plot data, DOE ANOVA with F-statistics and p-values, least-squares fit with Type III sums of squares for unbalanced runs, Taguchi S/N ratio analysis
 - **Response Surface Methodology**: Second-order OLS model fitting, steepest ascent path
+- **Mixture Experiments**: Scheffé canonical polynomials (linear, quadratic, special cubic) with lack-of-fit test
 - **Power & Sample Size**: Two-level factorial power, required replicates, power curves
 - **Multi-response Optimization**: Derringer-Suich desirability functions
 - **Coding**: Actual ↔ coded value transformation (Encoder)
@@ -97,6 +98,37 @@ for e in &effects {
              e.factor_index, e.optimal_level, e.delta);
 }
 ```
+
+### Mixture Experiments
+
+The factors of a mixture are proportions that add to 1, so a response surface
+with an intercept and squares cannot be fitted to them (`singular_model`).
+`fit_mixture` fits the canonical polynomials made for that case:
+
+```rust
+use u_doe::analysis::mixture::{fit_mixture, predict_mixture, MixtureModel};
+use u_doe::design::mixture::simplex_lattice;
+
+let design = simplex_lattice(3, 2).unwrap(); // three components, blends of two
+let y = [16.4, 10.5, 9.4, 16.9, 15.3, 11.7];
+let fit = fit_mixture(&design, &y, MixtureModel::Quadratic).unwrap();
+for term in &fit.terms {
+    println!("{} = {:.1}", term.name, term.coefficient); // X1 = 11.7, ...
+}
+
+// The best blend on a grid of 10 % steps
+let coefficients: Vec<f64> = fit.terms.iter().map(|t| t.coefficient).collect();
+let grid = simplex_lattice(3, 10).unwrap();
+let blends: Vec<&[f64]> = grid.data.iter().map(Vec::as_slice).collect();
+let predicted = predict_mixture(&coefficients, 3, MixtureModel::Quadratic, &blends).unwrap();
+let best = (0..predicted.len()).max_by(|&a, &b| predicted[a].total_cmp(&predicted[b])).unwrap();
+println!("{:?} -> {:.2}", grid.data[best], predicted[best]);
+```
+
+A single component's coefficient is its response alone, so it has no
+significance test; a blending term's coefficient (`X1:X2`) is how far the blend
+departs from the straight line between its components. With replicated runs,
+`lack_of_fit` tests whether the polynomial is too simple.
 
 ### Power & Sample Size
 
@@ -295,7 +327,8 @@ try {
 | `partially_aliased_effects` | `first`, `second` | Two terms' contrasts are correlated; `second` is `"I"` when the runs are unbalanced |
 | `over_specified_model` | `terms`, `runs` | More terms than the `runs - 1` degrees of freedom (`terms` excludes the mean) |
 | `no_error_degrees_of_freedom` | `terms`, `runs` | Power: the model uses all `runs - 1` degrees of freedom, leaving none to test an effect against |
-| `singular_model` | — | The runs do not support the model (e.g. a quadratic fit on a two-level design) |
+| `singular_model` | — | The runs do not support the model (e.g. a quadratic fit on a two-level design, or `fit_rsm` on a mixture) |
+| `not_a_composition` | `parameter`, `index`, `total`, `lowest` | Row `index` of `"design"` (`fit_mixture`) or `"compositions"` (`mixture_predict`) is not the proportions of a mixture: they must be at least 0 (`lowest` is the smallest) and add to 1 (`total`; percentages add to 100) |
 | `non_positive_response` | `run`, `value` | `signal_to_noise` `LargerIsBetter`: a response ≤ 0 |
 | `invalid_desirability_limits` | `index`, `goal`, `lower`, `target`, `upper`, `parameter` (`"specs"`) | A spec whose ramp has no width or runs backwards (see `desirability`) |
 | `no_weighted_response` | — | Every spec has `importance` 0 |
@@ -560,6 +593,56 @@ Errors: `dimension_mismatch` when `coded.length` is not a multiple of
 `factor_count` (`parameter: "coded"`, `index` the short point) or when
 `coefficients` is not a quadratic model in that many factors
 (`parameter: "coefficients"`), `parameter_out_of_range` for `factor_count: 0`.
+
+#### `fit_mixture(design, responses, factor_names, model) -> MixtureFit`
+
+Fit a mixture experiment: `design` holds the proportions of the components in
+each run (at least 0, adding to 1), `model` is `"Linear"`, `"Quadratic"` or
+`"SpecialCubic"`.
+
+```js
+import { simplex_lattice, fit_mixture, mixture_predict, optimize_desirability } from '@iyulab/u-doe';
+
+const d = simplex_lattice(3, 2);
+const y = [16.4, 10.5, 9.4, 16.9, 15.3, 11.7];
+const fit = fit_mixture(d.data, y, d.factor_names, 'Quadratic');
+console.log(fit.terms[3].name, fit.terms[3].coefficient); // "X1:X2", about 19
+
+// The best blend on a grid of 10 % steps.
+const grid = simplex_lattice(3, 10).data;
+const predicted = mixture_predict(fit.terms.map((t) => t.coefficient), 3, 'Quadratic', grid.flat());
+const best = optimize_desirability(
+  [{ goal: 'Maximize', lower: 10, target: 20, s1: 1 }],
+  predicted,
+);
+if (best.kind === 'best') console.log(grid[best.index], predicted[best.index]);
+```
+
+**Output:**
+```json
+{
+  "terms": [{ "name": "A", "coefficient": 11.7, "std_error": 0.60, "t_statistic": null, "p_value": null },
+            { "name": "A:B", "coefficient": 19.0, "std_error": 2.61, "t_statistic": 7.3, "p_value": 0.00005 }],
+  "component_count": 3,
+  "regression": { "sum_of_squares": 128.3, "df": 5, "f_statistic": 35.2, "p_value": 0.00001 },
+  "residual_ss": 6.56, "residual_df": 9, "total_ss": 134.86,
+  "r_squared": 0.951, "r_squared_adj": 0.924,
+  "fitted": [11.7], "residuals": [-0.7],
+  "pure_error": { "sum_of_squares": 6.56, "df": 9 },
+  "lack_of_fit": null
+}
+```
+
+The terms are the components, then the pairs, then (`"SpecialCubic"`) the
+triples. A single component's coefficient is its response alone and has no
+test. `pure_error` needs replicated runs and `lack_of_fit` more distinct
+compositions than terms; `null` otherwise.
+
+#### `mixture_predict(coefficients, component_count, model, compositions) -> Float64Array`
+
+Evaluate a fitted mixture model. `compositions` is a flat
+`n x component_count` row-major array of proportions; the result is `n`
+predicted responses.
 
 #### `steepest_ascent(coefficients, factor_count, n_steps, step_size) -> AscentResult`
 

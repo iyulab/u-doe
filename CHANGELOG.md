@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `analysis::mixture`: `fit_mixture` fits a mixture experiment -- factors that are proportions and add to 1, as in
+  `simplex_lattice` and `simplex_centroid` -- by a Scheffé canonical polynomial (`Linear`, `Quadratic`,
+  `SpecialCubic`), with standard errors, tests of the blending terms, the regression test and a lack-of-fit test
+  against replicated runs; `predict_mixture` evaluates it. WebAssembly: `fit_mixture`, `mixture_predict`.
+- `DoeError::NotAComposition` (`not_a_composition`) refuses a run whose proportions are negative or do not add to 1.
+
+### Changed
+
+- **Breaking** `DoeError` has the new variant `NotAComposition`.
+- The messages of `NotTwoLevelCoded` and `SingularModel` point the proportions of a mixture to `fit_mixture`.
+
 ## [0.27.1] - 2026-12-20
 
 ### Fixed

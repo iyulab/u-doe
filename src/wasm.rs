@@ -765,6 +765,19 @@ const SN_GOALS: [(&str, crate::analysis::taguchi_sn::SnGoal); 3] = [
     ),
 ];
 
+/// `fit_mixture`'s and `mixture_predict`'s `model` names.
+const MIXTURE_MODELS: [(&str, crate::analysis::mixture::MixtureModel); 3] = [
+    ("Linear", crate::analysis::mixture::MixtureModel::Linear),
+    (
+        "Quadratic",
+        crate::analysis::mixture::MixtureModel::Quadratic,
+    ),
+    (
+        "SpecialCubic",
+        crate::analysis::mixture::MixtureModel::SpecialCubic,
+    ),
+];
+
 /// A desirability `goal` names.
 const GOALS: [(&str, crate::optimization::desirability::GoalType); 3] = [
     (
@@ -1627,6 +1640,156 @@ pub fn rsm_predict(
 #[derive(Serialize, tsify::Tsify)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[tsify(missing_as_null)]
+struct MixtureTermDto {
+    /// The component names joined with `":"`.
+    name: String,
+    coefficient: f64,
+    std_error: Option<f64>,
+    /// `null` for a single component, whose coefficient is a response level.
+    t_statistic: Option<f64>,
+    p_value: Option<f64>,
+}
+
+#[derive(Serialize, tsify::Tsify)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[tsify(missing_as_null)]
+struct MixtureTestDto {
+    sum_of_squares: f64,
+    df: usize,
+    f_statistic: Option<f64>,
+    p_value: Option<f64>,
+}
+
+impl From<crate::analysis::mixture::MixtureTest> for MixtureTestDto {
+    fn from(t: crate::analysis::mixture::MixtureTest) -> Self {
+        Self {
+            sum_of_squares: t.sum_of_squares,
+            df: t.df,
+            f_statistic: t.f_statistic,
+            p_value: t.p_value,
+        }
+    }
+}
+
+#[derive(Serialize, tsify::Tsify)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[tsify(missing_as_null)]
+struct MixtureFitDto {
+    /// One per term: the components, then the pairs, then the triples.
+    terms: Vec<MixtureTermDto>,
+    component_count: usize,
+    regression: MixtureTestDto,
+    residual_ss: f64,
+    residual_df: usize,
+    total_ss: f64,
+    r_squared: f64,
+    r_squared_adj: f64,
+    fitted: Vec<f64>,
+    residuals: Vec<f64>,
+    pure_error: Option<PureErrorDto>,
+    lack_of_fit: Option<MixtureTestDto>,
+}
+
+/// Fit a Scheffé canonical polynomial to a mixture experiment.
+///
+/// `design`: native array-of-arrays `[[f64]]` — the proportions of the
+/// components in each run, at least 0 and adding to 1.
+/// `responses`: flat array of response values, one per run.
+/// `factor_names`: native array of component name strings.
+/// `model`: `"Linear"` | `"Quadratic"` | `"SpecialCubic"`.
+///
+/// Returns `{ terms, component_count, regression, residual_ss, residual_df,
+/// total_ss, r_squared, r_squared_adj, fitted, residuals, pure_error,
+/// lack_of_fit }`.
+///
+/// # Errors
+/// Throws an `Error` carrying `code`: `not_a_composition` for a run that is not
+/// a mixture, `over_specified_model` for more terms than runs, `singular_model`
+/// if the runs cannot tell the terms apart, `unknown_option` for another
+/// `model`, or if dimensions do not match or an argument has the wrong shape.
+#[wasm_bindgen(unchecked_return_type = "MixtureFitDto")]
+pub fn fit_mixture(
+    #[wasm_bindgen(unchecked_param_type = "number[][]")] design: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] responses: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string[]")] factor_names: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"Linear\" | \"Quadratic\" | \"SpecialCubic\"")]
+    model: &str,
+) -> Result<JsValue, JsValue> {
+    let data: Vec<Vec<f64>> = from_js(design, "design")?;
+    let responses = read_numbers(&responses, "responses")?;
+    let factor_names: Vec<String> = from_js(factor_names, "factor_names")?;
+    let model = named("model", model, &MIXTURE_MODELS).map_err(js_err)?;
+
+    let design = crate::design::DesignMatrix { data, factor_names };
+    let fit = crate::analysis::mixture::fit_mixture(&design, &responses, model).map_err(js_err)?;
+
+    let dto = MixtureFitDto {
+        terms: fit
+            .terms
+            .into_iter()
+            .map(|t| MixtureTermDto {
+                name: t.name,
+                coefficient: t.coefficient,
+                std_error: t.std_error,
+                t_statistic: t.t_statistic,
+                p_value: t.p_value,
+            })
+            .collect(),
+        component_count: fit.component_count,
+        regression: fit.regression.into(),
+        residual_ss: fit.residual_ss,
+        residual_df: fit.residual_df,
+        total_ss: fit.total_ss,
+        r_squared: fit.r_squared,
+        r_squared_adj: fit.r_squared_adj,
+        fitted: fit.fitted,
+        residuals: fit.residuals,
+        pure_error: fit.pure_error.map(|p| PureErrorDto {
+            sum_of_squares: p.sum_of_squares,
+            df: p.df,
+        }),
+        lack_of_fit: fit.lack_of_fit.map(Into::into),
+    };
+    to_js(&dto)
+}
+
+/// Evaluate a fitted mixture model at a batch of compositions.
+///
+/// `coefficients`: native array of coefficients (`terms[i].coefficient` of
+/// `fit_mixture`, in that order).
+/// `component_count`: number of components in the mixture.
+/// `model`: the model fitted.
+/// `compositions`: flat `n x component_count` row-major array of proportions.
+///
+/// Returns a `Float64Array` of `n` predicted responses, one per row.
+///
+/// # Errors
+/// Throws an `Error` carrying `code`: `dimension_mismatch` if `compositions`'
+/// length is not a multiple of `component_count` or `coefficients` is not the
+/// model's in that many components, `not_a_composition` for a row that is not a
+/// mixture, `parameter_out_of_range` if `component_count` is 0.
+#[wasm_bindgen]
+pub fn mixture_predict(
+    #[wasm_bindgen(unchecked_param_type = "number[]")] coefficients: JsValue,
+    component_count: f64,
+    #[wasm_bindgen(unchecked_param_type = "\"Linear\" | \"Quadratic\" | \"SpecialCubic\"")]
+    model: &str,
+    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] compositions: JsValue,
+) -> Result<Vec<f64>, JsValue> {
+    let component_count = whole(component_count, "component_count", 1, None).map_err(js_err)?;
+    let coefficients: Vec<f64> = from_js(coefficients, "coefficients")?;
+    let compositions = read_numbers(&compositions, "compositions")?;
+    let model = named("model", model, &MIXTURE_MODELS).map_err(js_err)?;
+
+    // A short last row is refused as the row it is.
+    let rows: Vec<&[f64]> = compositions.chunks(component_count.max(1)).collect();
+    crate::analysis::mixture::predict_mixture(&coefficients, component_count, model, &rows)
+        .map_err(js_err)
+}
+
+#[derive(Serialize, tsify::Tsify)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[tsify(missing_as_null)]
 struct AscentStepDto {
     coded: Vec<f64>,
     step_number: usize,
@@ -2428,7 +2591,7 @@ mod code_catalog_tests {
     /// until it has one, so the catalog cannot leave it out.
     #[test]
     fn every_reason_has_an_example() {
-        let mut seen = [false; 20];
+        let mut seen = [false; 21];
         for e in DoeError::examples() {
             let i = match e {
                 DoeError::ParameterOutOfRange { .. } => 0,
@@ -2451,6 +2614,7 @@ mod code_catalog_tests {
                 DoeError::InvalidDesirabilityLimits { .. } => 17,
                 DoeError::NoWeightedResponse => 18,
                 DoeError::UnsupportedBlocking { .. } => 19,
+                DoeError::NotAComposition { .. } => 20,
             };
             assert!(!seen[i], "two examples of reason {i}");
             seen[i] = true;
@@ -2665,6 +2829,19 @@ mod engine_card_tests {
                 arg("coefficients", numbers()),
                 arg("factor_count", num()),
                 arg("coded", numbers()),
+            ],
+            numbers(),
+        );
+        let mut mixture = data();
+        mixture.push(arg("model", card_schema::names(&MIXTURE_MODELS)));
+        s.op("fit_mixture", mixture, s.of::<MixtureFitDto>());
+        s.op(
+            "mixture_predict",
+            vec![
+                arg("coefficients", numbers()),
+                arg("component_count", num()),
+                arg("model", card_schema::names(&MIXTURE_MODELS)),
+                arg("compositions", numbers()),
             ],
             numbers(),
         );
