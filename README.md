@@ -22,6 +22,9 @@ u-doe = "0.27"
 
 ### 2^4 Full Factorial Design
 
+The filtration-rate experiment of Montgomery, *Design and Analysis of
+Experiments*, Example 6.2, so the output can be checked against the book:
+
 ```rust
 use u_doe::design::factorial::full_factorial;
 use u_doe::analysis::effects::estimate_effects;
@@ -33,10 +36,12 @@ let responses = vec![
 ];
 
 let effects = estimate_effects(&design, &responses, 2).unwrap();
-// Prints A = 21.625, AC = -18.125, ...
+// Prints A: 21.625, ... A:C: -18.125, ... -- an interaction's name joins its factors with ":".
 for e in &effects {
     println!("{}: {:.3}", e.name, e.estimate);
 }
+let ac = effects.iter().find(|e| e.name == "A:C").unwrap();
+assert!((ac.estimate + 18.125).abs() < 1e-9);
 ```
 
 ### Response Surface Methodology
@@ -187,8 +192,22 @@ From JavaScript: `blocked_factorial(k, n_blocks)`, `randomize_runs(design,
 factor_names, seed, blocks)` and the `blocks` argument of `doe_anova` and
 `fit_least_squares`.
 
+## Checked against
+
+The tests compare results with values published elsewhere or computed by other
+software. Within the tolerance given, they agree:
+
+| What | Against | Tolerance |
+|---|---|---|
+| Effects of a 2^4 (`A` = 21.625, `C` = 9.875, `D` = 14.625, `A:C` = −18.125) | Montgomery, *Design and Analysis of Experiments*, Example 6.2 (filtration rate) | 0.01 (`A`: 1e-9) |
+| Lenth's pseudo standard error 2.625 and margin of error 6.75 | The same example | 1e-9, 0.01 |
+| Resolution of the nine standard two-level fractions, k = 4 to 7 | NIST/SEMATECH e-Handbook §5.3.3.4.4; Montgomery, Table 8.14 | exact |
+| ANOVA, with and without blocks; least squares with Type III sums of squares; the response-surface fit | statsmodels, on the same data | 1e-9, relative |
+| Power of a two-level factorial, seven cases | SciPy's noncentral t | 1e-9 |
+
 ## References
 
+- Montgomery, D.C. (2017). *Design and Analysis of Experiments*, 9th ed. Wiley.
 - Montgomery, D.C. (2019). *Introduction to Statistical Quality Control*, 8th ed. Wiley.
 - Derringer, G. & Suich, R. (1980). Simultaneous Optimization of Several Response Variables. *Journal of Quality Technology* 12(4), 214–219.
 - Plackett, R.L. & Burman, J.P. (1946). The Design of Optimum Multifactorial Experiments. *Biometrika* 33(4), 305–325.

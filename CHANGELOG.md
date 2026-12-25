@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The README names the source of its 2^4 example (Montgomery, Example 6.2), gives interactions the names the output has
+  (`A:C`, not `AC`), and lists the published and computed values the tests check against.
+
 ## [0.27.1] - 2026-12-20
 
 ### Fixed
