@@ -366,7 +366,7 @@ pub fn fit_least_squares(
     let residual_df = n - p;
     let grand_mean = responses.iter().sum::<f64>() / n as f64;
     let total_ss: f64 = responses.iter().map(|&y| (y - grand_mean).powi(2)).sum();
-    let ms_residual = (residual_df > 0).then(|| residual_ss / residual_df as f64);
+    let ms_residual = (residual_df > 0).then_some(residual_ss / residual_df as f64);
 
     // Type III sum of squares of a single-column term: dropping column j from
     // the model raises the residual sum of squares by b_j² / c_jj, where c_jj

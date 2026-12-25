@@ -486,7 +486,7 @@ pub fn doe_anova(
     // No residual degrees of freedom, or nothing left over: no error estimate
     // to test the effects against.
     let ms_residual = (residual_df > 0)
-        .then(|| residual_ss / residual_df as f64)
+        .then_some(residual_ss / residual_df as f64)
         .filter(|&ms| ms > 0.0);
 
     let effects: Vec<EffectRow> = selected
