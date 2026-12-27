@@ -758,6 +758,164 @@
       ],
       "type": "object"
     },
+    "MixtureFitDto": {
+      "properties": {
+        "component_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fitted": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "lack_of_fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixtureTestDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pure_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PureErrorDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "r_squared": {
+          "format": "double",
+          "type": "number"
+        },
+        "r_squared_adj": {
+          "format": "double",
+          "type": "number"
+        },
+        "regression": {
+          "$ref": "#/$defs/MixtureTestDto"
+        },
+        "residual_df": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "residual_ss": {
+          "format": "double",
+          "type": "number"
+        },
+        "residuals": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "terms": {
+          "description": "One per term: the components, then the pairs, then the triples.",
+          "items": {
+            "$ref": "#/$defs/MixtureTermDto"
+          },
+          "type": "array"
+        },
+        "total_ss": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "terms",
+        "component_count",
+        "regression",
+        "residual_ss",
+        "residual_df",
+        "total_ss",
+        "r_squared",
+        "r_squared_adj",
+        "fitted",
+        "residuals"
+      ],
+      "type": "object"
+    },
+    "MixtureTermDto": {
+      "properties": {
+        "coefficient": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "The component names joined with `\":\"`.",
+          "type": "string"
+        },
+        "p_value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "std_error": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "t_statistic": {
+          "description": "`null` for a single component, whose coefficient is a response level.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "coefficient"
+      ],
+      "type": "object"
+    },
+    "MixtureTestDto": {
+      "properties": {
+        "df": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "f_statistic": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p_value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sum_of_squares": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sum_of_squares",
+        "df"
+      ],
+      "type": "object"
+    },
     "PowerDto": {
       "description": "The power calculation and what it was made from.",
       "properties": {
@@ -1249,6 +1407,53 @@
     "fit_least_squares.output": {
       "$ref": "#/$defs/LeastSquaresFitDto"
     },
+    "fit_mixture.input": {
+      "additionalProperties": false,
+      "description": "The arguments of fit_mixture(design, responses, factor_names, model), by name; the WebAssembly function takes them in that order.",
+      "properties": {
+        "design": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "factor_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "enum": [
+            "Linear",
+            "Quadratic",
+            "SpecialCubic"
+          ],
+          "type": "string"
+        },
+        "responses": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "design",
+        "responses",
+        "factor_names",
+        "model"
+      ],
+      "type": "object"
+    },
+    "fit_mixture.output": {
+      "$ref": "#/$defs/MixtureFitDto"
+    },
     "fit_rsm.input": {
       "additionalProperties": false,
       "description": "The arguments of fit_rsm(design, responses, factor_names), by name; the WebAssembly function takes them in that order.",
@@ -1347,6 +1552,52 @@
     },
     "full_factorial.output": {
       "$ref": "#/$defs/DesignMatrixDto"
+    },
+    "mixture_predict.input": {
+      "additionalProperties": false,
+      "description": "The arguments of mixture_predict(coefficients, component_count, model, compositions), by name; the WebAssembly function takes them in that order.",
+      "properties": {
+        "coefficients": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "component_count": {
+          "format": "double",
+          "type": "number"
+        },
+        "compositions": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "model": {
+          "enum": [
+            "Linear",
+            "Quadratic",
+            "SpecialCubic"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "coefficients",
+        "component_count",
+        "model",
+        "compositions"
+      ],
+      "type": "object"
+    },
+    "mixture_predict.output": {
+      "items": {
+        "format": "double",
+        "type": "number"
+      },
+      "type": "array"
     },
     "optimize_desirability.input": {
       "additionalProperties": false,

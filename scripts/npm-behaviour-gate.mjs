@@ -149,6 +149,26 @@ e = refusal(() => m.rsm_predict([1, 2, 3], 2, Float64Array.from([0, 0])))
 ok(e.code === 'dimension_mismatch' && e.parameter === 'coefficients' && e.expected === 6 && e.got === 3,
    `wrong coefficient count: ${e.code} ${e.parameter}`)
 
+// A mixture has its own polynomial: the published yarn analysis (Cornell 2002).
+const yarn = [[[1, 0, 0], 11.0, 12.4], [[0.5, 0.5, 0], 15.0, 14.8, 16.1], [[0, 1, 0], 8.8, 10.0],
+  [[0, 0.5, 0.5], 10.0, 9.7, 11.8], [[0, 0, 1], 16.8, 16.0], [[0.5, 0, 0.5], 17.7, 16.4, 16.6]]
+const blends = yarn.flatMap(([x, ...ys]) => ys.map(() => x))
+const stretch = yarn.flatMap(([, ...ys]) => ys)
+const mix = m.fit_mixture(blends, stretch, ['A', 'B', 'C'], 'Quadratic')
+ok(mix.terms.map((t) => t.name).join() === 'A,B,C,A:B,A:C,B:C', `mixture terms: ${mix.terms.map((t) => t.name)}`)
+ok(mix.terms.every((t, i) => Math.abs(t.coefficient - [11.7, 9.4, 16.4, 19, 11.4, -9.6][i]) < 1e-9), 'mixture coefficients')
+ok(mix.terms[0].p_value === null && mix.terms[3].p_value < 0.001, 'only blending terms are tested')
+ok(mix.lack_of_fit === null && mix.pure_error.df === 9 && mix.regression.df === 5, 'mixture tests')
+ok(m.fit_mixture(blends, stretch, ['A', 'B', 'C'], 'Linear').lack_of_fit.p_value < 0.001, 'the linear blend lacks fit')
+const mp = m.mixture_predict(mix.terms.map((t) => t.coefficient), 3, 'Quadratic', [1, 0, 0, 0.5, 0.5, 0])
+ok(mp.length === 2 && Math.abs(mp[0] - 11.7) < 1e-9 && Math.abs(mp[1] - 15.3) < 1e-9, `mixture_predict: ${mp}`)
+e = refusal(() => m.fit_mixture([[60, 40], [40, 60]], [1, 2], ['A', 'B'], 'Linear'))
+ok(e.code === 'not_a_composition' && e.parameter === 'design' && e.index === 0 && e.total === 100, `percentages: ${e.code} ${e.total}`)
+e = refusal(() => m.fit_mixture(blends, stretch, ['A', 'B', 'C'], 'Cubic'))
+ok(e.code === 'unknown_option' && e.parameter === 'model' && e.expected.length === 3, `model name: ${e.code}`)
+e = refusal(() => m.mixture_predict([1, 2], 2, 'Linear', [1, 0, 1]))
+ok(e.code === 'dimension_mismatch' && e.parameter === 'compositions' && e.index === 1, `short row: ${e.code}@${e.index}`)
+
 // A search that cannot report a 0 as an optimum.
 const maxSpec = (lower, target) => [{ goal: 'Maximize', lower, target, s1: 1 }]
 let opt = m.optimize_desirability(maxSpec(0, 100), Float64Array.from([10, 50, 90]))

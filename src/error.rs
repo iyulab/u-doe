@@ -135,6 +135,15 @@ pub enum DoeError {
     /// The model matrix is singular: its columns are linearly dependent over
     /// the runs given, so the coefficients are not identifiable.
     SingularModel,
+    /// Row `index` of `parameter` should hold the proportions of a mixture and
+    /// does not: they must all be at least 0 and add to 1. `total` is what they
+    /// add to and `lowest` the smallest of them.
+    NotAComposition {
+        parameter: &'static str,
+        index: usize,
+        total: f64,
+        lowest: f64,
+    },
     /// A coding range whose low end is not below its high end.
     InvalidCodingRange { low: f64, high: f64 },
     /// A response that must be strictly positive is not.
@@ -227,6 +236,12 @@ impl DoeError {
             DoeError::OverSpecifiedModel { terms: 0, runs: 0 },
             DoeError::NoErrorDegreesOfFreedom { terms: 0, runs: 0 },
             DoeError::SingularModel,
+            DoeError::NotAComposition {
+                parameter: "design",
+                index: 0,
+                total: 0.0,
+                lowest: 0.0,
+            },
             DoeError::InvalidCodingRange {
                 low: 0.0,
                 high: 0.0,
@@ -341,6 +356,7 @@ impl DoeError {
             DoeError::OverSpecifiedModel { .. } => "over_specified_model",
             DoeError::NoErrorDegreesOfFreedom { .. } => "no_error_degrees_of_freedom",
             DoeError::SingularModel => "singular_model",
+            DoeError::NotAComposition { .. } => "not_a_composition",
             DoeError::InvalidCodingRange { .. } => "invalid_coding_range",
             DoeError::NonPositiveResponse { .. } => "non_positive_response",
             DoeError::InvalidDesirabilityLimits { .. } => "invalid_desirability_limits",
@@ -452,7 +468,8 @@ impl std::fmt::Display for DoeError {
                  `analysis::least_squares::fit_least_squares`, which test them for \
                  curvature; a design \
                  with axial or three-level points (central composite, Box-Behnken, \
-                 definitive screening) must be fitted with `analysis::rsm::fit_rsm`"
+                 definitive screening) must be fitted with `analysis::rsm::fit_rsm`, \
+                 and the proportions of a mixture with `analysis::mixture::fit_mixture`"
             ),
             DoeError::AliasedEffects { first, second } if second == "I" => write!(
                 f,
@@ -495,8 +512,26 @@ impl std::fmt::Display for DoeError {
             DoeError::SingularModel => write!(
                 f,
                 "model matrix is singular: its columns are linearly dependent over these \
-                 runs, so the coefficients cannot be identified; add runs or drop terms"
+                 runs, so the coefficients cannot be identified; add runs or drop terms \
+                 (factors that add to a constant are a mixture: \
+                 `analysis::mixture::fit_mixture`)"
             ),
+            DoeError::NotAComposition {
+                parameter,
+                index,
+                total,
+                lowest,
+            } => {
+                write!(
+                    f,
+                    "{parameter}[{index}]: the proportions of a mixture must "
+                )?;
+                if *lowest < 0.0 {
+                    write!(f, "be at least 0, got {lowest}")
+                } else {
+                    write!(f, "add to 1, got {total}; divide percentages by 100")
+                }
+            }
             DoeError::InvalidCodingRange { low, high } => {
                 write!(f, "low ({low}) must be strictly less than high ({high})")
             }
@@ -653,6 +688,18 @@ mod tests {
                 min: 3,
                 got: 2,
                 counted: "distinct contrasts for Lenth's method",
+            },
+            DoeError::NotAComposition {
+                parameter: "design",
+                index: 3,
+                total: 100.0,
+                lowest: 0.0,
+            },
+            DoeError::NotAComposition {
+                parameter: "compositions",
+                index: 0,
+                total: 1.0,
+                lowest: -0.5,
             },
             DoeError::InvalidCodingRange {
                 low: 2.0,

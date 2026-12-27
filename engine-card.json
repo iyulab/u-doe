@@ -1017,6 +1017,102 @@
       }
     },
     {
+      "id": "fit_mixture",
+      "summary": "A mixture experiment fitted by a Scheffe canonical polynomial (linear, quadratic or special cubic): coefficients with standard errors, tests of the blending terms, the regression and lack-of-fit F tests, and R^2.",
+      "input": {
+        "schema": "schemas/wasm.schema.json#/$defs/fit_mixture.input",
+        "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
+      },
+      "output": {
+        "schema": "schemas/wasm.schema.json#/$defs/fit_mixture.output",
+        "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
+      },
+      "contract_test": "src/wasm.rs::engine_card_tests::every_export_is_a_card_operation_with_its_arguments",
+      "hints": {
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "effects": {
+        "filesystem": "none",
+        "network": "none",
+        "clock": "none",
+        "randomness": "none"
+      },
+      "determinism": {
+        "kind": "deterministic",
+        "test": "src/wasm.rs::engine_card_tests::the_crate_reads_no_clock_and_no_randomness"
+      },
+      "validation": {
+        "status": "partial",
+        "checks": [
+          {
+            "claim": "The quadratic coefficients, their standard errors, the residual and total sums of squares, the regression F and R^2 equal the published analysis.",
+            "reference_kind": "literature",
+            "reference": "Cornell (2002), Experiments with Mixtures, 3rd ed., Ch. 2 (yarn elongation, three polymers)",
+            "method": "fits the 15 published runs of the {3, 2} lattice and compares with the published values",
+            "tolerance": "1e-9 (coefficients and sums of squares), the printed digits (the rest)",
+            "test": "src/analysis/mixture.rs::tests::reproduces_the_published_yarn_analysis"
+          }
+        ],
+        "limits": [
+          "One published data set of three components; two to six components are covered by recovering known coefficients."
+        ]
+      },
+      "performance": {
+        "status": "none"
+      }
+    },
+    {
+      "id": "mixture_predict",
+      "summary": "Predictions of a fitted mixture model at a batch of compositions, given row-major.",
+      "input": {
+        "schema": "schemas/wasm.schema.json#/$defs/mixture_predict.input",
+        "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
+      },
+      "output": {
+        "schema": "schemas/wasm.schema.json#/$defs/mixture_predict.output",
+        "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
+      },
+      "contract_test": "src/wasm.rs::engine_card_tests::every_export_is_a_card_operation_with_its_arguments",
+      "hints": {
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "effects": {
+        "filesystem": "none",
+        "network": "none",
+        "clock": "none",
+        "randomness": "none"
+      },
+      "determinism": {
+        "kind": "deterministic",
+        "test": "src/wasm.rs::engine_card_tests::the_crate_reads_no_clock_and_no_randomness"
+      },
+      "validation": {
+        "status": "partial",
+        "checks": [
+          {
+            "claim": "The canonical quadratic predicts the same surface as the ordinary quadratic in all but one component.",
+            "reference_kind": "literature",
+            "reference": "Scheffe (1958), Experiments with mixtures, J. Royal Statistical Society B 20: the two forms are reparametrisations of one another",
+            "method": "compares the predictions of both fits over a {3, 5} lattice",
+            "tolerance": "1e-9",
+            "test": "src/analysis/mixture.rs::tests::agrees_with_the_quadratic_in_all_but_one_component"
+          }
+        ],
+        "limits": [
+          "The special cubic is covered by recovering known coefficients."
+        ]
+      },
+      "performance": {
+        "status": "none"
+      }
+    },
+    {
       "id": "steepest_ascent",
       "summary": "The path of steepest ascent of a fitted response surface from the design center, in n_steps steps of step_size coded units.",
       "input": {
