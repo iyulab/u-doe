@@ -256,7 +256,7 @@ pub fn fit_mixture(
     let residual_df = n - p;
     let mean = responses.iter().sum::<f64>() / n as f64;
     let total_ss: f64 = responses.iter().map(|y| (y - mean).powi(2)).sum();
-    let ms_residual = (residual_df > 0).then(|| residual_ss / residual_df as f64);
+    let ms_residual = (residual_df > 0).then_some(residual_ss / residual_df as f64);
 
     let (r_squared, r_squared_adj) = if has_no_variation(total_ss, responses) {
         (1.0, 1.0)
