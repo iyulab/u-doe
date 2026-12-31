@@ -39,6 +39,7 @@
       "summary": "The 2^k full factorial design for 2 to 7 factors. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/full_factorial.input",
+        "arguments": ["k"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -88,6 +89,7 @@
       "summary": "Puts the runs of a design in a random order, the same for the same seed -- with optional `blocks`, a restricted one: the blocks in a random order, the runs of each kept together in a random order within it. Returns the design in run order with `run_order` (the standard-order position of each run) and the block of each run in that order, so responses recorded in run order can be put back against the original design.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/randomize_runs.input",
+        "arguments": ["design", "factor_names", "seed", "blocks"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -146,6 +148,7 @@
       "summary": "The 2^k full factorial (k = 2..7) in 2 or 4 blocks, confounding the interactions of the standard blocking arrangements -- the highest-order interaction for two blocks, two high-order interactions and their product for four. Returns the design in standard order, the block of each run and the confounded interactions.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/blocked_factorial.input",
+        "arguments": ["k", "n_blocks"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -243,6 +246,7 @@
       "summary": "A central composite design for 2 to 6 factors: face-centered, rotatable or inscribed, with n_center center runs; each row is labelled factorial, axial or center. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/ccd.input",
+        "arguments": ["k", "design_type", "n_center"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -292,6 +296,7 @@
       "summary": "A Box-Behnken design for 3, 4 or 5 factors with n_center center runs; each row is labelled edge or center. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/box_behnken.input",
+        "arguments": ["k", "n_center"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -340,6 +345,7 @@
       "summary": "A Taguchi orthogonal array (L4, L8, L9, L12, L16, L18 or L27), using its first k columns. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/taguchi_array.input",
+        "arguments": ["name", "k"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -388,6 +394,7 @@
       "summary": "A definitive screening design for 2 to 12 factors. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/definitive_screening.input",
+        "arguments": ["k"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -436,6 +443,7 @@
       "summary": "ANOVA of a balanced two-level experiment for the named effects: sums of squares, F tests, R^2, fitted values and residuals, a curvature test when the design has center points and pure error when design points repeat.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/doe_anova.input",
+        "arguments": ["design", "responses", "factor_names", "effect_names", "blocks"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -484,6 +492,7 @@
       "summary": "A least-squares fit of two-level data that need not be balanced (missing runs, unequal replication, blocks, centre points), with Type III sums of squares, a curvature test, coefficients, standard errors, t and F tests, fitted values and residuals.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fit_least_squares.input",
+        "arguments": ["design", "responses", "factor_names", "effect_names", "blocks"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -540,6 +549,7 @@
       "summary": "Taguchi signal-to-noise ratios in dB, one per run, from its replicate measurements, for a larger-is-better, smaller-is-better or nominal-is-best goal.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/signal_to_noise.input",
+        "arguments": ["responses", "goal"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -588,6 +598,7 @@
       "summary": "A 2^(k-p) fractional factorial design from the standard generators (Montgomery 2019, Table 8.14), for the (k, p) combinations that table lists. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fractional_factorial.input",
+        "arguments": ["k", "p"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -636,6 +647,7 @@
       "summary": "The resolution, defining relation and generators of the fraction fractional_factorial(k, p) builds, so the alias structure can be derived without a published table.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fractional_factorial_info.input",
+        "arguments": ["k", "p"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -732,6 +744,7 @@
       "summary": "A Plackett-Burman screening design for 1 to 19 factors, in the smallest run count N (a multiple of 4) with N - 1 >= k. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/plackett_burman.input",
+        "arguments": ["k"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -780,6 +793,7 @@
       "summary": "The {q, m} simplex lattice design for a q-component mixture: every run's proportions are multiples of 1/m summing to 1, C(q + m - 1, m) runs. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/simplex_lattice.input",
+        "arguments": ["q", "m"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -828,6 +842,7 @@
       "summary": "The simplex centroid design for a q-component mixture: the centroid of every non-empty subset of components, 2^q - 1 runs. Returns the coded design matrix with factor names, run and factor counts.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/simplex_centroid.input",
+        "arguments": ["q"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -876,6 +891,7 @@
       "summary": "Main effects and interactions up to max_order of a two-level factorial experiment, with sums of squares, percent contribution, half-normal plot points and Lenth's pseudo standard error and margin of error.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/estimate_effects.input",
+        "arguments": ["design", "responses", "factor_names", "max_order"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -924,6 +940,7 @@
       "summary": "A second-order response surface fitted by ordinary least squares: intercept, linear, quadratic and two-factor interaction coefficients with their term names and R^2.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fit_rsm.input",
+        "arguments": ["design", "responses", "factor_names"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -972,6 +989,7 @@
       "summary": "Predictions of a fitted response surface at a batch of coded points, given row-major.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/rsm_predict.input",
+        "arguments": ["coefficients", "factor_count", "coded"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1021,6 +1039,7 @@
       "summary": "A mixture experiment fitted by a Scheffe canonical polynomial (linear, quadratic or special cubic): coefficients with standard errors, tests of the blending terms, the regression and lack-of-fit F tests, and R^2.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fit_mixture.input",
+        "arguments": ["design", "responses", "factor_names", "model"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1069,6 +1088,7 @@
       "summary": "Predictions of a fitted mixture model at a batch of compositions, given row-major.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/mixture_predict.input",
+        "arguments": ["coefficients", "component_count", "model", "compositions"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1117,6 +1137,7 @@
       "summary": "The path of steepest ascent of a fitted response surface from the design center, in n_steps steps of step_size coded units.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/steepest_ascent.input",
+        "arguments": ["coefficients", "factor_count", "n_steps", "step_size"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1165,6 +1186,7 @@
       "summary": "Derringer-Suich desirability of observed responses: each response's desirability for its maximize, minimize or target goal, and the importance-weighted geometric mean of them.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/desirability.input",
+        "arguments": ["specs", "responses"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1213,6 +1235,7 @@
       "summary": "The candidate response vector with the highest overall desirability, or, when every candidate scores 0, the responses that no candidate brings within their limits.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/optimize_desirability.input",
+        "arguments": ["specs", "candidates"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1261,6 +1284,7 @@
       "summary": "The power of the two-sided t test of one effect in a 2^(k-p) factorial design with n_replicates replicates, from the noncentral t distribution with the fitted model's error degrees of freedom; reports the runs, the model terms and the error degrees of freedom used.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/two_level_factorial_power.input",
+        "arguments": ["k", "p", "n_replicates", "effect_size", "sigma", "alpha", "model_terms"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
