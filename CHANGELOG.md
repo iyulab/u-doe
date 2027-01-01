@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The npm package carries `LICENSE` and `THIRD-PARTY-NOTICES`: the crates compiled into the WebAssembly module, with their
   licence texts, taken from the build being packed.
 
+### Fixed
+
+- WebAssembly: an array where an object belongs (`specs: [["Maximize", …]]`) was read as the object's fields in order; it is refused
+  (`malformed_input`, at its position).
+
 ## [0.28.0] - 2026-12-28
 
 ### Added
