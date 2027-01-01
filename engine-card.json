@@ -937,10 +937,10 @@
     },
     {
       "id": "fit_rsm",
-      "summary": "A second-order response surface fitted by ordinary least squares: intercept, linear, quadratic and two-factor interaction coefficients with their term names and R^2.",
+      "summary": "A response surface fitted by ordinary least squares -- linear, with two-factor interactions, quadratic, or the terms named: coefficients with standard errors and tests, the regression and lack-of-fit F tests, and R^2 with its adjusted and predicted (leave-one-out) forms.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/fit_rsm.input",
-        "arguments": ["design", "responses", "factor_names"],
+        "arguments": ["design", "responses", "factor_names", "model"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -974,10 +974,18 @@
             "method": "compares the ten coefficients and R^2 of a three-factor rotatable central composite design (17 runs) with the reference's",
             "tolerance": "1e-9 (relative)",
             "test": "src/analysis/rsm.rs::statsmodels_reference::coefficients_and_r_squared_reproduce_statsmodels"
+          },
+          {
+            "claim": "The standard errors, t and p-values of the terms, the regression F, adjusted and predicted R^2, pure error and lack-of-fit F equal the reference, for the quadratic model and for one with a term left out.",
+            "reference_kind": "reference_implementation",
+            "reference": "statsmodels 0.15.0 OLS with leverages from OLSInfluence; data of Montgomery, Design and Analysis of Experiments, ch. 11",
+            "method": "compares every term and test of the 13-run central composite design with the reference's",
+            "tolerance": "1e-8 (relative; 1e-6 for p-values)",
+            "test": "src/analysis/rsm.rs::statsmodels_reference::the_tests_of_a_quadratic_model_reproduce_statsmodels"
           }
         ],
         "limits": [
-          "One well-conditioned coded design; a design that makes the normal equations nearly singular is covered by unit tests only."
+          "Two well-conditioned coded designs; a design that makes the normal equations nearly singular is covered by unit tests only."
         ]
       },
       "performance": {
@@ -989,7 +997,7 @@
       "summary": "Predictions of a fitted response surface at a batch of coded points, given row-major.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/rsm_predict.input",
-        "arguments": ["coefficients", "factor_count", "coded"],
+        "arguments": ["coefficients", "factor_names", "coded", "model"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {
@@ -1137,7 +1145,7 @@
       "summary": "The path of steepest ascent of a fitted response surface from the design center, in n_steps steps of step_size coded units.",
       "input": {
         "schema": "schemas/wasm.schema.json#/$defs/steepest_ascent.input",
-        "arguments": ["coefficients", "factor_count", "n_steps", "step_size"],
+        "arguments": ["coefficients", "factor_names", "n_steps", "step_size", "model"],
         "freshness_test": "src/wasm.rs::engine_card_tests::the_schemas_are_generated_from_the_binding_types"
       },
       "output": {

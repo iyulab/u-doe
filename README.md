@@ -49,7 +49,7 @@ assert!((ac.estimate + 18.125).abs() < 1e-9);
 
 ```rust
 use u_doe::design::ccd::{ccd, AlphaType};
-use u_doe::analysis::rsm::{fit_rsm, steepest_ascent};
+use u_doe::analysis::rsm::{fit_rsm, RsmModel};
 
 let design = ccd(2, AlphaType::Rotatable, 3).unwrap(); // 4 factorial + 4 axial + 3 center runs
 // Measured responses, one per run -- here generated from y = 50 + 4·x1 + 2·x2 - 3·x1²
@@ -59,14 +59,20 @@ let responses: Vec<f64> = design
     .map(|x| 50.0 + 4.0 * x[0] + 2.0 * x[1] - 3.0 * x[0] * x[0])
     .collect();
 
-let model = fit_rsm(&design, &responses).unwrap();
-assert!(model.r_squared > 0.999);
-assert!((model.predict(&[0.0, 0.0]).unwrap() - 50.0).abs() < 1e-9);
+let fit = fit_rsm(&design, &responses, &RsmModel::Quadratic).unwrap();
+assert!(fit.r_squared > 0.999);
+assert!((fit.predict(&[0.0, 0.0]).unwrap() - 50.0).abs() < 1e-9);
 
 // Five steps of 0.5 (coded units) along the path of steepest ascent
-let path = steepest_ascent(&model, 5, 0.5).unwrap();
+let path = fit.steepest_ascent(5, 0.5).unwrap();
 assert_eq!(path.len(), 5);
 ```
+
+`fit.terms` holds each coefficient with its standard error and t test, and
+`fit.lack_of_fit` tests whether the model is too simple when some point was run
+more than once. To leave out what does not matter, fit `RsmModel::Linear`,
+`RsmModel::Interaction`, or the terms by name:
+`RsmModel::Terms(vec!["A".into(), "A^2".into()])`.
 
 ### Multi-response Desirability
 
@@ -335,14 +341,14 @@ try {
 | `invalid_option` | `parameter`, `index` | A desirability spec field its `goal` does not read (`s2` or `upper` for `Maximize`, `s2` or `lower` for `Minimize`) — `index` is the spec's position |
 | `value_not_finite` | `parameter`, `index` | A NaN or ±Infinity anywhere in an argument, a count argument or a real setting (`alpha`, `step_size`) included — `parameter` is the path to it (`design[1]`), `index` its position in that array, or `null` |
 | `malformed_input` | `parameter`, `index` (inside an array) | An argument of the wrong shape or type, a JSON string, a count argument with a fraction (`k = 2.5`, "must be a whole number"), or a desirability spec without a field its `goal` needs (`index` is the spec's position) |
-| `empty_input` | `parameter` | An input with nothing in it: `"design"` (no runs), `"factor_names"` (no factors), `"responses"` (`signal_to_noise` with no runs), `"specs"` (`desirability` / `optimize_desirability` with no specs), `"candidates"` (`optimize_desirability` with no candidates) |
+| `empty_input` | `parameter` | An input with nothing in it: `"design"` (no runs), `"factor_names"` (no factors), `"model"` (`fit_rsm` with an array of no terms), `"responses"` (`signal_to_noise` with no runs), `"specs"` (`desirability` / `optimize_desirability` with no specs), `"candidates"` (`optimize_desirability` with no candidates) |
 | `insufficient_data` | `parameter`, `min`, `got`, `index` | Fewer values than the calculation needs: `signal_to_noise` with a run of `responses` holding fewer replicate measurements than the goal needs (1, or 2 for `NominalIsBest`) — `index` is that run |
-| `dimension_mismatch` | `parameter`, `expected`, `got`, `index` | Two lengths that must agree do not — `parameter` holds `got` items where `expected` belong: `"design"` (a run with another number of entries than there are factor names; `index` is the run), `"responses"` (not one response per run, or per spec for `desirability`), `"candidates"` (`optimize_desirability`; `index` is the short candidate), `"coded"` (`rsm_predict`; `index` is the short point), `"coefficients"` (`steepest_ascent` / `rsm_predict`: not a full quadratic model in `factor_count` factors) |
-| `unknown_effect` | `effect` | An effect name that is not factor names joined with `":"` |
+| `dimension_mismatch` | `parameter`, `expected`, `got`, `index` | Two lengths that must agree do not — `parameter` holds `got` items where `expected` belong: `"design"` (a run with another number of entries than there are factor names; `index` is the run), `"responses"` (not one response per run, or per spec for `desirability`), `"candidates"` (`optimize_desirability`; `index` is the short candidate), `"coded"` (`rsm_predict`; `index` is the short point), `"coefficients"` (`steepest_ascent` / `rsm_predict`: not one per term of `model`, the intercept included) |
+| `unknown_effect` | `effect` | An effect name that is not factor names joined with `":"`, or for `fit_rsm`'s `model` (`rsm_predict`, `steepest_ascent`) not a term of the quadratic model (`"A"`, `"A^2"`, `"A:B"`) |
 | `effect_outside_design` | `effect`, `factors` | An effect that names a factor column the design does not have (`factors` is how many it has) |
 | `invalid_coding_range` | `low`, `high` | A coding range whose low end is not below its high end |
 | `not_two_level_coded` | `run`, `factor`, `value` | An entry other than `-1`/`+1` where the analysis needs two levels |
-| `aliased_effects` | `first`, `second` | Two terms share a contrast column; `second` is `"I"` when `first` is constant (one level left) |
+| `aliased_effects` | `first`, `second` | Two terms share a contrast column, or `fit_rsm`'s `model` names one twice; `second` is `"I"` when `first` is constant (one level left) |
 | `partially_aliased_effects` | `first`, `second` | Two terms' contrasts are correlated; `second` is `"I"` when the runs are unbalanced |
 | `over_specified_model` | `terms`, `runs` | More terms than the `runs - 1` degrees of freedom (`terms` excludes the mean) |
 | `no_error_degrees_of_freedom` | `terms`, `runs` | Power: the model uses all `runs - 1` degrees of freedom, leaving none to test an effect against |
@@ -574,44 +580,87 @@ In `doe_anova` rows, `f_statistic` and `p_value` are `null` when there is no res
 
 `doe_anova` accepts **centre points** — runs with every factor at 0. They carry no information about the effects, which come from the factorial runs alone; what they measure is curvature. The result then carries `curvature: { sum_of_squares, df: 1, f_statistic, p_value }`, tested against `pure_error: { sum_of_squares, df }` — the spread among runs made at the same design point, centre replicates and repeated factorial runs alike. Both are `null` when the design gives nothing to compute them from. Axial and three-level designs still belong in `fit_rsm`.
 
-#### `fit_rsm(design, responses, factor_names) -> RsmModel`
+#### `fit_rsm(design, responses, factor_names, model?) -> RsmFit`
 
-Fit a second-order Response Surface Model via OLS.
+Fit a response surface by ordinary least squares, and test it. `model` is
+`"Linear"` (the factors), `"Interaction"` (and the products of two),
+`"Quadratic"` (and the squares; the default), or the terms to fit as an array of
+names. The intercept is always fitted.
+
+```js
+import { fit_rsm, rsm_predict, steepest_ascent } from '@iyulab/u-doe';
+
+// Yield over time and temperature: a central composite design, five centre runs
+const a = 1.414;
+const design = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0],
+  [a, 0], [-a, 0], [0, a], [0, -a]];
+const y = [76.5, 77, 78, 79.5, 79.9, 80.3, 80, 79.7, 79.8, 78.4, 75.6, 78.5, 77];
+const factors = ['Time', 'Temp'];
+
+const full = fit_rsm(design, y, factors);
+console.log(full.lack_of_fit.p_value.toFixed(2)); // "0.29": the model is enough
+console.log(full.terms.at(-1).name, full.terms.at(-1).p_value.toFixed(2)); // "Time:Temp" "0.10"
+
+// Without the interaction, and what follows from it
+const fit = fit_rsm(design, y, factors, ['Time', 'Temp', 'Time^2', 'Temp^2']);
+const model = fit.terms.map((t) => t.name);
+const b = fit.terms.map((t) => t.coefficient);
+console.log(rsm_predict(b, factors, [0.4, 0.25], model)[0].toFixed(1)); // "80.2"
+console.log(steepest_ascent(b, factors, 1, 1, model).steps[0].coded); // [1, 0.5177...]
+```
 
 **Output:**
 ```json
 {
-  "coefficients": [10.0, 2.5, -1.3, 0.5, 0.8, -0.2],
-  "terms": ["Intercept", "A", "B", "A^2", "B^2", "A:B"],
-  "r_squared": 0.95,
-  "factor_count": 2
+  "terms": [{ "name": "Intercept", "coefficient": 79.94, "std_error": 0.119, "t_statistic": 671.3, "p_value": 4e-18 },
+            { "name": "Time:Temp", "coefficient": 0.25, "std_error": 0.133, "t_statistic": 1.88, "p_value": 0.103 }],
+  "regression": { "sum_of_squares": 28.25, "df": 5, "f_statistic": 79.7, "p_value": 0.000005 },
+  "residual_ss": 0.496, "residual_df": 7, "total_ss": 28.74,
+  "r_squared": 0.983, "r_squared_adj": 0.970, "r_squared_pred": 0.918,
+  "fitted": [76.3], "residuals": [0.2],
+  "pure_error": { "sum_of_squares": 0.212, "df": 4 },
+  "lack_of_fit": { "sum_of_squares": 0.284, "df": 3, "f_statistic": 1.79, "p_value": 0.289 }
 }
 ```
 
-`terms[i]` names `coefficients[i]`, so a caller that displays or evaluates them
-never has to know the layout. Interactions are factor names joined with `:`, as
-everywhere else in this crate.
+The terms come in the order intercept, factors, squares, products (`["Intercept",
+"A", "B", "A^2", "B^2", "A:B"]`), whatever the order of `model`; `"B:A"` is
+`"A:B"`. A term is fitted as named: nothing adds `"A"` to a model that names only
+`"A:B"`.
 
-#### `rsm_predict(coefficients, factor_count, coded) -> Float64Array`
+`r_squared_pred` predicts each run from a fit to the others: far below
+`r_squared_adj`, the model follows the runs rather than the response. It is
+`null` when a term rests on one run alone. `pure_error` needs some point run more
+than once (told apart by every factor of `design`, with a term or not) and
+`lack_of_fit` more distinct points than terms; `null` otherwise. With as many
+terms as runs there is no error to test against, and the tests are `null`.
 
-Evaluate a fitted model at coded factor levels. `coded` is a flat
-`n x factor_count` row-major array; the result is `n` predicted responses, one
-per row. A single prediction is one row.
+Errors: `unknown_option` for another name of a model, `unknown_effect` for a name
+that is no term of the quadratic model, `aliased_effects` for a term named twice,
+`empty_input` (`parameter: "model"`) for no terms, `over_specified_model` and
+`singular_model` when the runs do not carry the model.
+
+#### `rsm_predict(coefficients, factor_names, coded, model?) -> Float64Array`
+
+Evaluate a fitted surface at coded factor levels. `coefficients`, `factor_names`
+and `model` are those of `fit_rsm` (`terms`' `coefficient`, in order); `coded` is
+a flat `n x factor_names.length` row-major array; the result is `n` predicted
+responses, one per row. A single prediction is one row.
 
 Batched rather than one point at a time on purpose: a contour or a grid search
 evaluates thousands of points, and a scalar entry point invites a loop across
 the WebAssembly boundary.
 
 ```js
-// k = 2, y = 10 + 2*x1 - 3*x2 - 1.5*x1^2 + 0.5*x2^2 + 4*x1*x2
-rsm_predict([10, 2, -3, -1.5, 0.5, 4], 2, Float64Array.from([0.5, -1]))
+// y = 10 + 2*x1 - 3*x2 - 1.5*x1^2 + 0.5*x2^2 + 4*x1*x2
+rsm_predict([10, 2, -3, -1.5, 0.5, 4], ['x1', 'x2'], [0.5, -1])
 // -> Float64Array [12.125]
 ```
 
-Errors: `dimension_mismatch` when `coded.length` is not a multiple of
-`factor_count` (`parameter: "coded"`, `index` the short point) or when
-`coefficients` is not a quadratic model in that many factors
-(`parameter: "coefficients"`), `parameter_out_of_range` for `factor_count: 0`.
+Errors: `dimension_mismatch` when `coded.length` is not a multiple of the number
+of factors (`parameter: "coded"`, `index` the short point) or when `coefficients`
+does not hold one per term of `model` (`parameter: "coefficients"`),
+`empty_input` for no `factor_names`.
 
 #### `fit_mixture(design, responses, factor_names, model) -> MixtureFit`
 
@@ -645,7 +694,7 @@ if (best.kind === 'best') console.log(grid[best.index], predicted[best.index]);
   "component_count": 3,
   "regression": { "sum_of_squares": 128.3, "df": 5, "f_statistic": 35.2, "p_value": 0.00001 },
   "residual_ss": 6.56, "residual_df": 9, "total_ss": 134.86,
-  "r_squared": 0.951, "r_squared_adj": 0.924,
+  "r_squared": 0.951, "r_squared_adj": 0.924, "r_squared_pred": 0.864,
   "fitted": [11.7], "residuals": [-0.7],
   "pure_error": { "sum_of_squares": 6.56, "df": 9 },
   "lack_of_fit": null
@@ -663,9 +712,11 @@ Evaluate a fitted mixture model. `compositions` is a flat
 `n x component_count` row-major array of proportions; the result is `n`
 predicted responses.
 
-#### `steepest_ascent(coefficients, factor_count, n_steps, step_size) -> AscentResult`
+#### `steepest_ascent(coefficients, factor_names, n_steps, step_size, model?) -> AscentResult`
 
-Compute the steepest ascent path from a fitted RSM model.
+Compute the steepest ascent path from a fitted surface: `coefficients`,
+`factor_names` and `model` as for `rsm_predict`. A factor without a linear term
+stays at 0.
 
 **Output:**
 ```json

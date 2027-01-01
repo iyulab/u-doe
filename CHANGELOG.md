@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `fit_rsm` takes the model to fit -- `RsmModel::{Linear, Interaction, Quadratic, Terms(names)}`, in JavaScript an
+  optional fourth argument (`"Linear"`, `"Interaction"`, `"Quadratic"`, or an array of term names; absent, `"Quadratic"` as
+  before) -- and returns `RsmFit` with what `fit_mixture` returns: for each term its name, coefficient, standard error, t and p;
+  the regression F test, residual and total sums of squares, adjusted R², fitted values and residuals, pure error and the
+  lack-of-fit test. In JavaScript `coefficients[i]` is now `terms[i].coefficient` and `terms[i]` is `terms[i].name`; in Rust
+  `RsmFit::coefficients()` gives the list, and `model_terms` is gone.
+- **Breaking:** `rsm_predict(coefficients, factor_names, coded, model?)` and `steepest_ascent(coefficients, factor_names, n_steps,
+  step_size, model?)` take the factor names where they took `factor_count`, and the model the coefficients belong to. In Rust
+  `steepest_ascent` takes the same, `predict_rsm` is new, and `RsmFit` has both as methods.
+- **Breaking (Rust):** `mixture::MixtureTerm` and `MixtureTest` are `FitTerm` and `FitTest`, shared with `rsm`.
+
 ### Added
 
+- `r_squared_pred` in the results of `fit_rsm` and `fit_mixture`: R² with each run predicted from a fit to the others (PRESS).
 - The npm package carries `LICENSE` and `THIRD-PARTY-NOTICES`: the crates compiled into the WebAssembly module, with their
   licence texts, taken from the build being packed.
 

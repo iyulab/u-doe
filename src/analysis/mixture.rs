@@ -19,10 +19,9 @@
 //! 344–360; Cornell, J.A. (2002). *Experiments with Mixtures*, 3rd ed., Ch. 2
 //! and 5.
 
-use u_numflow::matrix::Matrix;
-
-use crate::analysis::anova::{f_pvalue, pure_error, PureError};
-use crate::analysis::{error_sum_of_squares, has_no_variation};
+use crate::analysis::anova::PureError;
+use crate::analysis::polynomial::{self, dot, Column};
+pub use crate::analysis::polynomial::{FitTerm, FitTest};
 use crate::{design::DesignMatrix, error::DoeError};
 
 /// How far the proportions of a run may add up from 1: enough for proportions
@@ -61,39 +60,6 @@ impl MixtureModel {
     }
 }
 
-/// One term of a fitted mixture model.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MixtureTerm {
-    /// The component names joined with `":"`, e.g. `"A"` or `"A:B"`.
-    pub name: String,
-    /// The coefficient. For a single component, its fitted response alone; for
-    /// several, how far their blend departs from the lower-order terms.
-    pub coefficient: f64,
-    /// Standard error of the coefficient; `None` with no residual degrees of
-    /// freedom.
-    pub std_error: Option<f64>,
-    /// `coefficient / std_error`, for the blending terms (two components or
-    /// more). `None` for a single component, whose coefficient is a response
-    /// level: that it is not zero says nothing about the component's effect.
-    /// Also `None` when `std_error` is `None` or 0.
-    pub t_statistic: Option<f64>,
-    /// Two-sided p-value of `t_statistic`; `None` whenever that is.
-    pub p_value: Option<f64>,
-}
-
-/// An F test of a fit: a sum of squares against an error.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MixtureTest {
-    /// Sum of squares of what is tested.
-    pub sum_of_squares: f64,
-    /// Its degrees of freedom.
-    pub df: usize,
-    /// The F statistic; `None` when there is no error to test against.
-    pub f_statistic: Option<f64>,
-    /// Its p-value; `None` whenever `f_statistic` is.
-    pub p_value: Option<f64>,
-}
-
 /// A fitted mixture model.
 #[derive(Debug, Clone)]
 pub struct MixtureFit {
@@ -102,11 +68,13 @@ pub struct MixtureFit {
     /// Number of components.
     pub component_count: usize,
     /// One entry per term: the components, then the pairs, then the triples.
-    pub terms: Vec<MixtureTerm>,
+    /// A component's coefficient is its fitted response alone; a blend's, how
+    /// far it departs from the lower-order terms.
+    pub terms: Vec<FitTerm>,
     /// The model against the mean of the responses -- does the response depend
     /// on the composition at all? -- on `terms − 1` degrees of freedom (the
     /// linear terms contain the mean, as the proportions add to 1).
-    pub regression: MixtureTest,
+    pub regression: FitTest,
     /// Residual sum of squares; exactly 0 when it is no larger than the
     /// rounding error of the fit.
     pub residual_ss: f64,
@@ -118,6 +86,10 @@ pub struct MixtureFit {
     pub r_squared: f64,
     /// Adjusted R².
     pub r_squared_adj: f64,
+    /// Predicted R²: each run predicted from a fit to the others. Far below
+    /// `r_squared_adj`, the model follows the runs rather than the response.
+    /// `None` when a term rests on one run alone.
+    pub r_squared_pred: Option<f64>,
     /// Fitted values, one per run.
     pub fitted: Vec<f64>,
     /// Residuals `y − fitted`, one per run.
@@ -127,7 +99,7 @@ pub struct MixtureFit {
     /// Lack of fit, tested against the pure error: a small p-value says the
     /// polynomial is too simple. `None` without pure error or when the
     /// compositions leave no degrees of freedom for it.
-    pub lack_of_fit: Option<MixtureTest>,
+    pub lack_of_fit: Option<FitTest>,
 }
 
 impl MixtureFit {
@@ -236,90 +208,34 @@ pub fn fit_mixture(
     }
 
     let rows: Vec<Vec<f64>> = design.data.iter().map(|x| model_row(&terms, x)).collect();
-    let refs: Vec<&[f64]> = rows.iter().map(Vec::as_slice).collect();
-    let x = Matrix::from_rows(&refs);
-    let xt = x.transpose();
-    let xtx = xt
-        .mul_mat(&x)
-        .expect("X' is p x n and X is n x p by construction");
-    let xtx_inv = xtx.inverse().map_err(|_| DoeError::SingularModel)?;
-    let xty = xt
-        .mul_vec(responses)
-        .expect("X' has n columns and there are n responses, checked above");
-    let beta = xtx_inv
-        .mul_vec(&xty)
-        .expect("(X'X)^-1 is p x p and X'y has p entries by construction");
-
-    let fitted: Vec<f64> = rows.iter().map(|row| dot(row, &beta)).collect();
-    let residuals: Vec<f64> = responses.iter().zip(&fitted).map(|(y, f)| y - f).collect();
-    let residual_ss = error_sum_of_squares(residuals.iter().map(|r| r * r).sum(), responses);
-    let residual_df = n - p;
-    let mean = responses.iter().sum::<f64>() / n as f64;
-    let total_ss: f64 = responses.iter().map(|y| (y - mean).powi(2)).sum();
-    let ms_residual = (residual_df > 0).then_some(residual_ss / residual_df as f64);
-
-    let (r_squared, r_squared_adj) = if has_no_variation(total_ss, responses) {
-        (1.0, 1.0)
-    } else {
-        let r2 = 1.0 - residual_ss / total_ss;
-        let adjusted = ms_residual.map_or(r2, |ms| 1.0 - ms / (total_ss / (n - 1) as f64));
-        (r2, adjusted)
-    };
-
-    let fit_terms = terms
+    let columns = terms
         .iter()
-        .enumerate()
-        .map(|(j, components)| {
-            let std_error = ms_residual.map(|ms| (ms * xtx_inv.get(j, j)).sqrt());
-            let t_statistic = std_error
-                .filter(|&se| se > 0.0 && components.len() > 1)
-                .map(|se| beta[j] / se);
-            MixtureTerm {
-                name: components
-                    .iter()
-                    .map(|&c| design.factor_names[c].as_str())
-                    .collect::<Vec<_>>()
-                    .join(":"),
-                coefficient: beta[j],
-                std_error,
-                t_statistic,
-                // t² on df degrees of freedom is F on (1, df).
-                p_value: t_statistic.map(|t| f_pvalue(t * t, 1, residual_df)),
-            }
+        .map(|components| Column {
+            name: components
+                .iter()
+                .map(|&c| design.factor_names[c].as_str())
+                .collect::<Vec<_>>()
+                .join(":"),
+            tested: components.len() > 1,
         })
         .collect();
-
-    let regression = test(
-        (total_ss - residual_ss).max(0.0),
-        p - 1,
-        ms_residual.map(|ms| (ms, residual_df)),
-    );
-    let pure = pure_error(design, responses, &vec![0; n]);
-    let lack_of_fit = pure
-        .as_ref()
-        .filter(|pure| residual_df > pure.df)
-        .map(|pure| {
-            test(
-                error_sum_of_squares((residual_ss - pure.sum_of_squares).max(0.0), responses),
-                residual_df - pure.df,
-                Some((pure.sum_of_squares / pure.df as f64, pure.df)),
-            )
-        });
+    let fit = polynomial::fit(design, responses, &rows, columns)?;
 
     Ok(MixtureFit {
         model,
         component_count: q,
-        terms: fit_terms,
-        regression,
-        residual_ss,
-        residual_df,
-        total_ss,
-        r_squared,
-        r_squared_adj,
-        fitted,
-        residuals,
-        pure_error: pure,
-        lack_of_fit,
+        terms: fit.terms,
+        regression: fit.regression,
+        residual_ss: fit.residual_ss,
+        residual_df: fit.residual_df,
+        total_ss: fit.total_ss,
+        r_squared: fit.r_squared,
+        r_squared_adj: fit.r_squared_adj,
+        r_squared_pred: fit.r_squared_pred,
+        fitted: fit.fitted,
+        residuals: fit.residuals,
+        pure_error: fit.pure_error,
+        lack_of_fit: fit.lack_of_fit,
     })
 }
 
@@ -413,29 +329,10 @@ fn model_row(terms: &[Vec<usize>], x: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-/// An F test of `sum_of_squares` on `df` against an error mean square and its
-/// degrees of freedom; no statistic without degrees of freedom on both sides
-/// or with an error of exactly 0.
-fn test(sum_of_squares: f64, df: usize, error: Option<(f64, usize)>) -> MixtureTest {
-    let error = error.filter(|&(ms, _)| ms > 0.0 && df > 0);
-    let f_statistic = error.map(|(ms, _)| sum_of_squares / df as f64 / ms);
-    MixtureTest {
-        sum_of_squares,
-        df,
-        f_statistic,
-        p_value: f_statistic
-            .zip(error)
-            .map(|(f, (_, error_df))| f_pvalue(f, df, error_df)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis::rsm::RsmModel;
     use crate::design::mixture::{simplex_centroid, simplex_lattice};
 
     /// Yarn elongation, Cornell (2002), Ch. 2: a replicated {3, 2} lattice.
@@ -530,7 +427,7 @@ mod tests {
             data: design.data.iter().map(|r| r[..2].to_vec()).collect(),
             factor_names: vec!["A".into(), "B".into()],
         };
-        let rsm = crate::analysis::rsm::fit_rsm(&slack, &y).expect("fitted");
+        let rsm = crate::analysis::rsm::fit_rsm(&slack, &y, &RsmModel::Quadratic).expect("fitted");
         close(fit.r_squared, rsm.r_squared, 1e-12);
         for blend in simplex_lattice(3, 5).expect("a lattice").data {
             close(

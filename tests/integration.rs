@@ -3,7 +3,7 @@
 
 use u_doe::analysis::anova::doe_anova;
 use u_doe::analysis::effects::estimate_effects;
-use u_doe::analysis::rsm::{fit_rsm, steepest_ascent};
+use u_doe::analysis::rsm::{fit_rsm, RsmModel};
 use u_doe::design::ccd::{ccd, AlphaType};
 use u_doe::design::factorial::full_factorial;
 use u_doe::optimization::desirability::{overall_desirability, ResponseSpec};
@@ -61,12 +61,11 @@ fn ccd_rsm_pipeline() {
     assert_eq!(design.run_count(), 11);
     let responses: Vec<f64> = (0..11).map(|i| 39.0 + i as f64 * 0.2).collect();
 
-    let model = fit_rsm(&design, &responses).unwrap();
-    assert_eq!(model.coefficients.len(), 6);
-    assert_eq!(model.factor_count, 2);
+    let model = fit_rsm(&design, &responses, &RsmModel::Quadratic).unwrap();
+    assert_eq!(model.terms.len(), 6);
     assert!(model.r_squared >= 0.0 && model.r_squared <= 1.0 + 1e-9);
 
-    let steps = steepest_ascent(&model, 3, 0.5).unwrap();
+    let steps = model.steepest_ascent(3, 0.5).unwrap();
     assert_eq!(steps.len(), 3);
     assert_eq!(steps[0].coded.len(), 2);
 }

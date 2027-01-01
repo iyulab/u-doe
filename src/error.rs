@@ -452,7 +452,7 @@ impl std::fmt::Display for DoeError {
             DoeError::UnknownEffect { effect } => write!(
                 f,
                 "unknown effect '{effect}': effect names are factor names joined with ':' \
-                 (e.g. \"A\", \"A:B\")"
+                 (e.g. \"A\", \"A:B\"; a response surface also has \"A^2\")"
             ),
             DoeError::EffectOutsideDesign { effect, factors } => write!(
                 f,

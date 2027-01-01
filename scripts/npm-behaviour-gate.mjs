@@ -138,16 +138,41 @@ ok(e.code === 'insufficient_data' && e.parameter === 'responses' && e.index === 
 // The oracle is worked by hand: k=2, coded (0.5, -1),
 // row [1, 0.5, -1, 0.25, 1, -0.5] . [10, 2, -3, -1.5, 0.5, 4] = 12.125
 const rsmC = [10, 2, -3, -1.5, 0.5, 4]
-const p1 = m.rsm_predict(rsmC, 2, Float64Array.from([0.5, -1]))
+const p1 = m.rsm_predict(rsmC, ['A', 'B'], Float64Array.from([0.5, -1]))
 ok(p1.length === 1 && Math.abs(p1[0] - 12.125) < 1e-12, `rsm_predict: ${p1}`)
-const pN = m.rsm_predict(rsmC, 2, Float64Array.from([0.5, -1, 0, 0, 1, 1]))
+const pN = m.rsm_predict(rsmC, ['A', 'B'], Float64Array.from([0.5, -1, 0, 0, 1, 1]))
 ok(pN.length === 3 && Math.abs(pN[1] - 10) < 1e-12, `rsm_predict batched: ${pN}`)
-e = refusal(() => m.rsm_predict(rsmC, 2, Float64Array.from([0.5])))
+e = refusal(() => m.rsm_predict(rsmC, ['A', 'B'], Float64Array.from([0.5])))
 ok(e.code === 'dimension_mismatch' && e.parameter === 'coded' && e.index === 0 && e.expected === 2 && e.got === 1,
    `ragged coded: ${e.code} ${e.parameter} ${e.index}`)
-e = refusal(() => m.rsm_predict([1, 2, 3], 2, Float64Array.from([0, 0])))
+e = refusal(() => m.rsm_predict([1, 2, 3], ['A', 'B'], Float64Array.from([0, 0])))
 ok(e.code === 'dimension_mismatch' && e.parameter === 'coefficients' && e.expected === 6 && e.got === 3,
    `wrong coefficient count: ${e.code} ${e.parameter}`)
+
+// A fitted surface is tested, and can be fitted again without some terms --
+// whose names say what the coefficients are to the functions that take them.
+const sA = 1.414
+const surface = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [sA, 0], [-sA, 0], [0, sA], [0, -sA]]
+const yields = [76.5, 77, 78, 79.5, 79.9, 80.3, 80, 79.7, 79.8, 78.4, 75.6, 78.5, 77]
+const full = m.fit_rsm(surface, yields, ['A', 'B'])
+ok(full.terms.map(t => t.name).join() === 'Intercept,A,B,A^2,B^2,A:B' && Math.abs(full.terms[5].p_value - 0.10251919) < 1e-7,
+  `fit_rsm terms: ${JSON.stringify(full.terms[5])}`)
+ok(full.residual_df === 7 && full.pure_error.df === 4 && full.lack_of_fit.df === 3 && Math.abs(full.r_squared_pred - 0.91812075) < 1e-7,
+  `fit_rsm tests: ${full.r_squared_pred}`)
+const kept = m.fit_rsm(surface, yields, ['A', 'B'], ['B^2', 'A', 'B', 'A^2'])
+const keptNames = kept.terms.map(t => t.name)
+ok(keptNames.join() === 'Intercept,A,B,A^2,B^2', `fit_rsm with chosen terms: ${keptNames}`)
+const keptC = kept.terms.map(t => t.coefficient)
+const again = m.rsm_predict(keptC, ['A', 'B'], surface.flat(), keptNames)
+ok(again.length === 13 && again.every((v, i) => Math.abs(v - kept.fitted[i]) < 1e-9), 'rsm_predict repeats the fitted values')
+ok(m.steepest_ascent(keptC, ['A', 'B'], 2, 0.5, keptNames).steps[1].coded[0] === 1, 'steepest_ascent takes the chosen terms')
+ok(m.fit_rsm([[-1], [0], [1], [1]], [1, 2, 3, 4], ['A'], 'Linear').terms.length === 2, 'fit_rsm Linear')
+e = refusal(() => m.fit_rsm(surface, yields, ['A', 'B'], 'Cubic'))
+ok(e.code === 'unknown_option' && e.parameter === 'model' && e.expected.length === 3, `unknown model: ${e.code} ${e.parameter}`)
+e = refusal(() => m.fit_rsm(surface, yields, ['A', 'B'], ['A', 'A^3']))
+ok(e.code === 'unknown_effect' && e.effect === 'A^3', `unknown term: ${e.code} ${e.effect}`)
+e = refusal(() => m.fit_rsm(surface, yields, ['A', 'B'], ['A', 3]))
+ok(e.code === 'malformed_input' && e.parameter === 'model' && e.index === 1, `model with a number: ${e.code} ${e.parameter}@${e.index}`)
 
 // A mixture has its own polynomial: the published yarn analysis (Cornell 2002).
 const yarn = [[[1, 0, 0], 11.0, 12.4], [[0.5, 0.5, 0], 15.0, 14.8, 16.1], [[0, 1, 0], 8.8, 10.0],

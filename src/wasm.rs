@@ -765,6 +765,14 @@ const SN_GOALS: [(&str, crate::analysis::taguchi_sn::SnGoal); 3] = [
     ),
 ];
 
+/// The names of `fit_rsm`'s, `rsm_predict`'s and `steepest_ascent`'s `model`;
+/// the alternative to a name is a list of terms.
+const RSM_MODELS: [(&str, crate::analysis::rsm::RsmModel); 3] = [
+    ("Linear", crate::analysis::rsm::RsmModel::Linear),
+    ("Interaction", crate::analysis::rsm::RsmModel::Interaction),
+    ("Quadratic", crate::analysis::rsm::RsmModel::Quadratic),
+];
+
 /// `fit_mixture`'s and `mixture_predict`'s `model` names.
 const MIXTURE_MODELS: [(&str, crate::analysis::mixture::MixtureModel); 3] = [
     ("Linear", crate::analysis::mixture::MixtureModel::Linear),
@@ -803,11 +811,11 @@ const POWER_MODELS: [(&str, crate::power::PowerModel); 3] = [
 
 /// The value `table` gives `name`, or `unknown_option` at `parameter` listing
 /// the table's names -- the parser and its refusal read one list.
-fn named<T: Copy>(parameter: &str, name: &str, table: &[(&str, T)]) -> Result<T, WireError> {
+fn named<T: Clone>(parameter: &str, name: &str, table: &[(&str, T)]) -> Result<T, WireError> {
     table
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, v)| *v)
+        .map(|(_, v)| v.clone())
         .ok_or_else(|| {
             let expected: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
             WireError::unknown_option(parameter, name, &expected)
@@ -1532,136 +1540,42 @@ pub fn estimate_effects(
 #[derive(Serialize, tsify::Tsify)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[tsify(missing_as_null)]
-struct RsmModelDto {
-    coefficients: Vec<f64>,
-    /// What each coefficient is, in the same order.
-    ///
-    /// Without it the order is knowable only from the crate's source, so a
-    /// caller who displays coefficients -- or rebuilds the polynomial -- copies
-    /// a layout it cannot check against the value it was handed.
-    terms: Vec<String>,
-    r_squared: f64,
-    factor_count: usize,
-}
-
-/// Fit a second-order Response Surface Model (RSM) using OLS.
-///
-/// `design`: native array-of-arrays `[[f64]]` — the coded design matrix.
-/// `responses`: flat array of response values, one per run.
-/// `factor_names`: native array of factor name strings.
-///
-/// Returns `{ coefficients: [f64], terms: [string], r_squared: f64,
-/// factor_count: usize }`. `terms[i]` names `coefficients[i]`:
-/// `["Intercept", "A", "B", "A^2", "B^2", "A:B"]`.
-///
-/// # Errors
-/// Throws an `Error` carrying `code` if dimensions do not match, an argument has the
-/// wrong shape (arguments are native JS values, not JSON strings),
-/// or the model matrix is singular.
-#[wasm_bindgen(unchecked_return_type = "RsmModelDto")]
-pub fn fit_rsm(
-    #[wasm_bindgen(unchecked_param_type = "number[][]")] design: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] responses: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "string[]")] factor_names: JsValue,
-) -> Result<JsValue, JsValue> {
-    let data: Vec<Vec<f64>> = from_js(design, "design")?;
-    let responses = read_numbers(&responses, "responses")?;
-    let factor_names: Vec<String> = from_js(factor_names, "factor_names")?;
-
-    let design = crate::design::DesignMatrix { data, factor_names };
-    let model = crate::analysis::rsm::fit_rsm(&design, &responses).map_err(js_err)?;
-
-    let dto = RsmModelDto {
-        terms: crate::analysis::rsm::model_terms(&design.factor_names),
-        coefficients: model.coefficients,
-        r_squared: model.r_squared,
-        factor_count: model.factor_count,
-    };
-    to_js(&dto)
-}
-
-/// Evaluate a fitted RSM model at coded factor levels.
-///
-/// `coefficients`: native array of model coefficients (from `fit_rsm`).
-/// `factor_count`: number of factors in the model.
-/// `coded`: flat `n x factor_count` row-major array of coded points.
-///
-/// Returns a `Float64Array` of `n` predicted responses, one per row.
-///
-/// Batched rather than one point at a time on purpose: a contour or a grid
-/// search evaluates thousands of points, and a scalar entry point invites a
-/// loop across the WebAssembly boundary. A single prediction is one row.
-///
-/// # Errors
-/// Throws an `Error` carrying `code`: `point_dimension_mismatch` if `coded`'s
-/// length is not a multiple of `factor_count`, `coefficient_count_mismatch` if
-/// `coefficients` is not a quadratic model in that many factors,
-/// `parameter_out_of_range` if `factor_count` is 0.
-#[wasm_bindgen]
-pub fn rsm_predict(
-    #[wasm_bindgen(unchecked_param_type = "number[]")] coefficients: JsValue,
-    factor_count: f64,
-    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] coded: JsValue,
-) -> Result<Vec<f64>, JsValue> {
-    let factor_count = whole(factor_count, "factor_count", 1, None).map_err(js_err)?;
-    let coefficients: Vec<f64> = from_js(coefficients, "coefficients")?;
-    let coded = read_numbers(&coded, "coded")?;
-
-    if factor_count == 0 {
-        return Err(js_err(crate::error::DoeError::count_out_of_range(
-            "factor_count",
-            1..,
-            0,
-        )));
-    }
-    if coded.len() % factor_count != 0 {
-        // The last point is the short one: `index` is its position among the points.
-        return Err(js_err(DoeError::DimensionMismatch {
-            parameter: "coded",
-            index: Some(coded.len() / factor_count),
-            expected: factor_count,
-            got: coded.len() % factor_count,
-            counted: "one coordinate per factor",
-        }));
-    }
-
-    let model = crate::analysis::rsm::RsmModel {
-        coefficients,
-        r_squared: 0.0, // not used by predict
-        factor_count,
-    };
-
-    coded
-        .chunks(factor_count)
-        .map(|point| model.predict(point).map_err(js_err))
-        .collect()
-}
-
-#[derive(Serialize, tsify::Tsify)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[tsify(missing_as_null)]
-struct MixtureTermDto {
-    /// The component names joined with `":"`.
+struct FitTermDto {
+    /// What the coefficient multiplies, in factor names: `"A"`, `"A^2"`,
+    /// `"A:B"`, or `"Intercept"`.
     name: String,
     coefficient: f64,
     std_error: Option<f64>,
-    /// `null` for a single component, whose coefficient is a response level.
+    /// `null` for a single component of a mixture, whose coefficient is a
+    /// response level.
     t_statistic: Option<f64>,
     p_value: Option<f64>,
 }
 
+impl From<crate::analysis::rsm::FitTerm> for FitTermDto {
+    fn from(t: crate::analysis::rsm::FitTerm) -> Self {
+        Self {
+            name: t.name,
+            coefficient: t.coefficient,
+            std_error: t.std_error,
+            t_statistic: t.t_statistic,
+            p_value: t.p_value,
+        }
+    }
+}
+
 #[derive(Serialize, tsify::Tsify)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[tsify(missing_as_null)]
-struct MixtureTestDto {
+struct FitTestDto {
     sum_of_squares: f64,
     df: usize,
     f_statistic: Option<f64>,
     p_value: Option<f64>,
 }
 
-impl From<crate::analysis::mixture::MixtureTest> for MixtureTestDto {
-    fn from(t: crate::analysis::mixture::MixtureTest) -> Self {
+impl From<crate::analysis::rsm::FitTest> for FitTestDto {
+    fn from(t: crate::analysis::rsm::FitTest) -> Self {
         Self {
             sum_of_squares: t.sum_of_squares,
             df: t.df,
@@ -1671,23 +1585,166 @@ impl From<crate::analysis::mixture::MixtureTest> for MixtureTestDto {
     }
 }
 
+impl From<crate::analysis::anova::PureError> for PureErrorDto {
+    fn from(p: crate::analysis::anova::PureError) -> Self {
+        Self {
+            sum_of_squares: p.sum_of_squares,
+            df: p.df,
+        }
+    }
+}
+
 #[derive(Serialize, tsify::Tsify)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[tsify(missing_as_null)]
-struct MixtureFitDto {
-    /// One per term: the components, then the pairs, then the triples.
-    terms: Vec<MixtureTermDto>,
-    component_count: usize,
-    regression: MixtureTestDto,
+struct RsmFitDto {
+    /// One per term the model has: the intercept, the factors, their squares,
+    /// their products.
+    terms: Vec<FitTermDto>,
+    regression: FitTestDto,
     residual_ss: f64,
     residual_df: usize,
     total_ss: f64,
     r_squared: f64,
     r_squared_adj: f64,
+    /// Each run predicted from a fit to the others; `null` when a term rests
+    /// on one run alone.
+    r_squared_pred: Option<f64>,
     fitted: Vec<f64>,
     residuals: Vec<f64>,
     pure_error: Option<PureErrorDto>,
-    lack_of_fit: Option<MixtureTestDto>,
+    lack_of_fit: Option<FitTestDto>,
+}
+
+/// An optional response-surface model: absent (`undefined` or `null`) is the
+/// full quadratic one, a string one of [`RSM_MODELS`], an array the terms.
+fn read_rsm_model(value: Option<JsValue>) -> Result<crate::analysis::rsm::RsmModel, JsValue> {
+    let Some(value) = value.filter(|v| !v.is_null() && !v.is_undefined()) else {
+        return Ok(crate::analysis::rsm::RsmModel::default());
+    };
+    match value.as_string() {
+        Some(name) => named("model", &name, &RSM_MODELS).map_err(js_err),
+        None => from_js(value, "model").map(crate::analysis::rsm::RsmModel::Terms),
+    }
+}
+
+/// Fit a response surface by ordinary least squares, and test it.
+///
+/// `design`: native array-of-arrays `[[f64]]` — the coded design matrix.
+/// `responses`: flat array of response values, one per run.
+/// `factor_names`: native array of factor name strings.
+/// `model` (optional): `"Linear"` (the factors), `"Interaction"` (and the
+/// products of two) or `"Quadratic"` (and the squares; the default), or the
+/// terms to fit as an array of names — `["A", "B", "A^2", "A:B"]`, as the
+/// result's `terms` name them. The intercept is always fitted.
+///
+/// Returns `{ terms, regression, residual_ss, residual_df, total_ss,
+/// r_squared, r_squared_adj, r_squared_pred, fitted, residuals, pure_error,
+/// lack_of_fit }`. `terms[i]` is `{ name, coefficient, std_error,
+/// t_statistic, p_value }`, in the order `["Intercept", "A", "B", "A^2",
+/// "B^2", "A:B"]` whatever the order of `model`.
+///
+/// # Errors
+/// Throws an `Error` carrying `code`: `over_specified_model` for more terms
+/// than runs, `singular_model` if the runs cannot tell the terms apart (squares
+/// in a two-level design), `unknown_option` for another name of a model,
+/// `unknown_effect` for a name that is no term of the quadratic model,
+/// `aliased_effects` for a term named twice, `empty_input` for no terms, or if
+/// dimensions do not match or an argument has the wrong shape (arguments are
+/// native JS values, not JSON strings).
+#[wasm_bindgen(unchecked_return_type = "RsmFitDto")]
+pub fn fit_rsm(
+    #[wasm_bindgen(unchecked_param_type = "number[][]")] design: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] responses: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string[]")] factor_names: JsValue,
+    #[wasm_bindgen(
+        unchecked_optional_param_type = "\"Linear\" | \"Interaction\" | \"Quadratic\" | string[] | null"
+    )]
+    model: Option<JsValue>,
+) -> Result<JsValue, JsValue> {
+    let data: Vec<Vec<f64>> = from_js(design, "design")?;
+    let responses = read_numbers(&responses, "responses")?;
+    let factor_names: Vec<String> = from_js(factor_names, "factor_names")?;
+    let model = read_rsm_model(model)?;
+
+    let design = crate::design::DesignMatrix { data, factor_names };
+    let fit = crate::analysis::rsm::fit_rsm(&design, &responses, &model).map_err(js_err)?;
+
+    to_js(&RsmFitDto {
+        terms: fit.terms.into_iter().map(Into::into).collect(),
+        regression: fit.regression.into(),
+        residual_ss: fit.residual_ss,
+        residual_df: fit.residual_df,
+        total_ss: fit.total_ss,
+        r_squared: fit.r_squared,
+        r_squared_adj: fit.r_squared_adj,
+        r_squared_pred: fit.r_squared_pred,
+        fitted: fit.fitted,
+        residuals: fit.residuals,
+        pure_error: fit.pure_error.map(Into::into),
+        lack_of_fit: fit.lack_of_fit.map(Into::into),
+    })
+}
+
+/// Evaluate a fitted response surface at coded factor levels.
+///
+/// `coefficients`: native array of coefficients (`terms[i].coefficient` of
+/// `fit_rsm`, in that order).
+/// `factor_names`: the factors, as given to `fit_rsm`.
+/// `coded`: flat `n x factor_names.length` row-major array of coded points.
+/// `model` (optional): the model fitted, as given to `fit_rsm`.
+///
+/// Returns a `Float64Array` of `n` predicted responses, one per row.
+///
+/// Batched rather than one point at a time on purpose: a contour or a grid
+/// search evaluates thousands of points, and a scalar entry point invites a
+/// loop across the WebAssembly boundary. A single prediction is one row.
+///
+/// # Errors
+/// Throws an `Error` carrying `code`: `dimension_mismatch` if `coded`'s length
+/// is not a multiple of the number of factors or `coefficients` does not hold
+/// one per term of `model`, `empty_input` for no factors, or what `fit_rsm`
+/// throws for `model`.
+#[wasm_bindgen]
+pub fn rsm_predict(
+    #[wasm_bindgen(unchecked_param_type = "number[]")] coefficients: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string[]")] factor_names: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number[] | Float64Array")] coded: JsValue,
+    #[wasm_bindgen(
+        unchecked_optional_param_type = "\"Linear\" | \"Interaction\" | \"Quadratic\" | string[] | null"
+    )]
+    model: Option<JsValue>,
+) -> Result<Vec<f64>, JsValue> {
+    let coefficients: Vec<f64> = from_js(coefficients, "coefficients")?;
+    let factor_names: Vec<String> = from_js(factor_names, "factor_names")?;
+    let coded = read_numbers(&coded, "coded")?;
+    let model = read_rsm_model(model)?;
+
+    // A short last point is refused as the point it is.
+    let points: Vec<&[f64]> = coded.chunks(factor_names.len().max(1)).collect();
+    crate::analysis::rsm::predict_rsm(&coefficients, &factor_names, &model, &points).map_err(js_err)
+}
+
+#[derive(Serialize, tsify::Tsify)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[tsify(missing_as_null)]
+struct MixtureFitDto {
+    /// One per term: the components, then the pairs, then the triples.
+    terms: Vec<FitTermDto>,
+    component_count: usize,
+    regression: FitTestDto,
+    residual_ss: f64,
+    residual_df: usize,
+    total_ss: f64,
+    r_squared: f64,
+    r_squared_adj: f64,
+    /// Each run predicted from a fit to the others; `null` when a term rests
+    /// on one run alone.
+    r_squared_pred: Option<f64>,
+    fitted: Vec<f64>,
+    residuals: Vec<f64>,
+    pure_error: Option<PureErrorDto>,
+    lack_of_fit: Option<FitTestDto>,
 }
 
 /// Fit a Scheffé canonical polynomial to a mixture experiment.
@@ -1699,8 +1756,8 @@ struct MixtureFitDto {
 /// `model`: `"Linear"` | `"Quadratic"` | `"SpecialCubic"`.
 ///
 /// Returns `{ terms, component_count, regression, residual_ss, residual_df,
-/// total_ss, r_squared, r_squared_adj, fitted, residuals, pure_error,
-/// lack_of_fit }`.
+/// total_ss, r_squared, r_squared_adj, r_squared_pred, fitted, residuals,
+/// pure_error, lack_of_fit }`.
 ///
 /// # Errors
 /// Throws an `Error` carrying `code`: `not_a_composition` for a run that is not
@@ -1724,17 +1781,7 @@ pub fn fit_mixture(
     let fit = crate::analysis::mixture::fit_mixture(&design, &responses, model).map_err(js_err)?;
 
     let dto = MixtureFitDto {
-        terms: fit
-            .terms
-            .into_iter()
-            .map(|t| MixtureTermDto {
-                name: t.name,
-                coefficient: t.coefficient,
-                std_error: t.std_error,
-                t_statistic: t.t_statistic,
-                p_value: t.p_value,
-            })
-            .collect(),
+        terms: fit.terms.into_iter().map(Into::into).collect(),
         component_count: fit.component_count,
         regression: fit.regression.into(),
         residual_ss: fit.residual_ss,
@@ -1742,12 +1789,10 @@ pub fn fit_mixture(
         total_ss: fit.total_ss,
         r_squared: fit.r_squared,
         r_squared_adj: fit.r_squared_adj,
+        r_squared_pred: fit.r_squared_pred,
         fitted: fit.fitted,
         residuals: fit.residuals,
-        pure_error: fit.pure_error.map(|p| PureErrorDto {
-            sum_of_squares: p.sum_of_squares,
-            df: p.df,
-        }),
+        pure_error: fit.pure_error.map(Into::into),
         lack_of_fit: fit.lack_of_fit.map(Into::into),
     };
     to_js(&dto)
@@ -1802,33 +1847,41 @@ struct SteepestAscentResultDto {
     steps: Vec<AscentStepDto>,
 }
 
-/// Compute the steepest ascent path from a fitted RSM model.
+/// Compute the steepest ascent path from a fitted response surface.
 ///
-/// `coefficients`: native array of model coefficients (from `fit_rsm`).
-/// `factor_count`: number of factors in the model.
+/// `coefficients`: native array of coefficients (`terms[i].coefficient` of
+/// `fit_rsm`, in that order).
+/// `factor_names`: the factors, as given to `fit_rsm`.
 /// `n_steps`: number of steps along the ascent path.
 /// `step_size`: step size in coded units.
+/// `model` (optional): the model fitted, as given to `fit_rsm`. A factor
+/// without a linear term stays at 0.
 ///
 /// Returns `{ steps: [{ coded: [f64], step_number: usize }] }`.
 #[wasm_bindgen(unchecked_return_type = "SteepestAscentResultDto")]
 pub fn steepest_ascent(
     #[wasm_bindgen(unchecked_param_type = "number[]")] coefficients: JsValue,
-    factor_count: f64,
+    #[wasm_bindgen(unchecked_param_type = "string[]")] factor_names: JsValue,
     n_steps: f64,
     step_size: f64,
+    #[wasm_bindgen(
+        unchecked_optional_param_type = "\"Linear\" | \"Interaction\" | \"Quadratic\" | string[] | null"
+    )]
+    model: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
-    let factor_count = whole(factor_count, "factor_count", 0, None).map_err(js_err)?;
     let n_steps = whole(n_steps, "n_steps", 0, None).map_err(js_err)?;
     let coefficients: Vec<f64> = from_js(coefficients, "coefficients")?;
+    let factor_names: Vec<String> = from_js(factor_names, "factor_names")?;
+    let model = read_rsm_model(model)?;
 
-    let model = crate::analysis::rsm::RsmModel {
-        coefficients,
-        r_squared: 0.0, // not used by steepest_ascent
-        factor_count,
-    };
-
-    let steps =
-        crate::analysis::rsm::steepest_ascent(&model, n_steps, step_size).map_err(js_err)?;
+    let steps = crate::analysis::rsm::steepest_ascent(
+        &coefficients,
+        &factor_names,
+        &model,
+        n_steps,
+        step_size,
+    )
+    .map_err(js_err)?;
 
     let dto = SteepestAscentResultDto {
         steps: steps
@@ -2560,7 +2613,12 @@ mod path_tests {
             factor_names: vec![],
         };
         let e = super::WireError::from(
-            crate::analysis::rsm::fit_rsm(&no_factors, &[1.0, 2.0]).expect_err("no factors"),
+            crate::analysis::rsm::fit_rsm(
+                &no_factors,
+                &[1.0, 2.0],
+                &crate::analysis::rsm::RsmModel::Linear,
+            )
+            .expect_err("no factors"),
         );
         assert_eq!(
             e.fields,
@@ -2707,6 +2765,15 @@ mod card_schema {
             .expect("an object is a schema")
     }
 
+    /// A name of a model, the names of its terms, or nothing.
+    pub(super) fn rsm_model() -> Schema {
+        let terms = serde_json::json!({ "type": "array", "items": { "type": "string" } });
+        Schema::try_from(serde_json::json!({
+            "anyOf": [names(&super::RSM_MODELS).to_value(), terms, { "type": "null" }]
+        }))
+        .expect("an object is a schema")
+    }
+
     pub(super) fn goal(_: &mut SchemaGenerator) -> Schema {
         names(&super::GOALS)
     }
@@ -2822,13 +2889,17 @@ mod engine_card_tests {
             effects,
             s.of::<EstimateEffectsResultDto>(),
         );
-        s.op("fit_rsm", data(), s.of::<RsmModelDto>());
+        let rsm_model = || optional("model", card_schema::rsm_model());
+        let mut rsm = data();
+        rsm.push(rsm_model());
+        s.op("fit_rsm", rsm, s.of::<RsmFitDto>());
         s.op(
             "rsm_predict",
             vec![
                 arg("coefficients", numbers()),
-                arg("factor_count", num()),
+                arg("factor_names", names()),
                 arg("coded", numbers()),
+                rsm_model(),
             ],
             numbers(),
         );
@@ -2849,9 +2920,10 @@ mod engine_card_tests {
             "steepest_ascent",
             vec![
                 arg("coefficients", numbers()),
-                arg("factor_count", num()),
+                arg("factor_names", names()),
                 arg("n_steps", num()),
                 arg("step_size", num()),
+                rsm_model(),
             ],
             s.of::<SteepestAscentResultDto>(),
         );

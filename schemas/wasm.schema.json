@@ -517,6 +517,77 @@
       ],
       "type": "object"
     },
+    "FitTermDto": {
+      "properties": {
+        "coefficient": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "What the coefficient multiplies, in factor names: `\"A\"`, `\"A^2\"`,\n`\"A:B\"`, or `\"Intercept\"`.",
+          "type": "string"
+        },
+        "p_value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "std_error": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "t_statistic": {
+          "description": "`null` for a single component of a mixture, whose coefficient is a\nresponse level.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "coefficient"
+      ],
+      "type": "object"
+    },
+    "FitTestDto": {
+      "properties": {
+        "df": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "f_statistic": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p_value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sum_of_squares": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sum_of_squares",
+        "df"
+      ],
+      "type": "object"
+    },
     "FractionalInfoDto": {
       "properties": {
         "defining_relation": {
@@ -775,7 +846,7 @@
         "lack_of_fit": {
           "anyOf": [
             {
-              "$ref": "#/$defs/MixtureTestDto"
+              "$ref": "#/$defs/FitTestDto"
             },
             {
               "type": "null"
@@ -800,8 +871,16 @@
           "format": "double",
           "type": "number"
         },
+        "r_squared_pred": {
+          "description": "Each run predicted from a fit to the others; `null` when a term rests\non one run alone.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "regression": {
-          "$ref": "#/$defs/MixtureTestDto"
+          "$ref": "#/$defs/FitTestDto"
         },
         "residual_df": {
           "format": "uint",
@@ -822,7 +901,7 @@
         "terms": {
           "description": "One per term: the components, then the pairs, then the triples.",
           "items": {
-            "$ref": "#/$defs/MixtureTermDto"
+            "$ref": "#/$defs/FitTermDto"
           },
           "type": "array"
         },
@@ -842,77 +921,6 @@
         "r_squared_adj",
         "fitted",
         "residuals"
-      ],
-      "type": "object"
-    },
-    "MixtureTermDto": {
-      "properties": {
-        "coefficient": {
-          "format": "double",
-          "type": "number"
-        },
-        "name": {
-          "description": "The component names joined with `\":\"`.",
-          "type": "string"
-        },
-        "p_value": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "std_error": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "t_statistic": {
-          "description": "`null` for a single component, whose coefficient is a response level.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "coefficient"
-      ],
-      "type": "object"
-    },
-    "MixtureTestDto": {
-      "properties": {
-        "df": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "f_statistic": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "p_value": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "sum_of_squares": {
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": [
-        "sum_of_squares",
-        "df"
       ],
       "type": "object"
     },
@@ -1085,37 +1093,92 @@
       ],
       "type": "object"
     },
-    "RsmModelDto": {
+    "RsmFitDto": {
       "properties": {
-        "coefficients": {
+        "fitted": {
           "items": {
             "format": "double",
             "type": "number"
           },
           "type": "array"
         },
-        "factor_count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+        "lack_of_fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FitTestDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pure_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PureErrorDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "r_squared": {
           "format": "double",
           "type": "number"
         },
-        "terms": {
-          "description": "What each coefficient is, in the same order.\n\nWithout it the order is knowable only from the crate's source, so a\ncaller who displays coefficients -- or rebuilds the polynomial -- copies\na layout it cannot check against the value it was handed.",
+        "r_squared_adj": {
+          "format": "double",
+          "type": "number"
+        },
+        "r_squared_pred": {
+          "description": "Each run predicted from a fit to the others; `null` when a term rests\non one run alone.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "regression": {
+          "$ref": "#/$defs/FitTestDto"
+        },
+        "residual_df": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "residual_ss": {
+          "format": "double",
+          "type": "number"
+        },
+        "residuals": {
           "items": {
-            "type": "string"
+            "format": "double",
+            "type": "number"
           },
           "type": "array"
+        },
+        "terms": {
+          "description": "One per term the model has: the intercept, the factors, their squares,\ntheir products.",
+          "items": {
+            "$ref": "#/$defs/FitTermDto"
+          },
+          "type": "array"
+        },
+        "total_ss": {
+          "format": "double",
+          "type": "number"
         }
       },
       "required": [
-        "coefficients",
         "terms",
+        "regression",
+        "residual_ss",
+        "residual_df",
+        "total_ss",
         "r_squared",
-        "factor_count"
+        "r_squared_adj",
+        "fitted",
+        "residuals"
       ],
       "type": "object"
     },
@@ -1456,7 +1519,7 @@
     },
     "fit_rsm.input": {
       "additionalProperties": false,
-      "description": "The arguments of fit_rsm(design, responses, factor_names), by name; the WebAssembly function takes them in that order.",
+      "description": "The arguments of fit_rsm(design, responses, factor_names, model), by name; the WebAssembly function takes them in that order.",
       "properties": {
         "design": {
           "items": {
@@ -1474,6 +1537,27 @@
           },
           "type": "array"
         },
+        "model": {
+          "anyOf": [
+            {
+              "enum": [
+                "Linear",
+                "Interaction",
+                "Quadratic"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "responses": {
           "items": {
             "format": "double",
@@ -1490,7 +1574,7 @@
       "type": "object"
     },
     "fit_rsm.output": {
-      "$ref": "#/$defs/RsmModelDto"
+      "$ref": "#/$defs/RsmFitDto"
     },
     "fractional_factorial.input": {
       "additionalProperties": false,
@@ -1691,7 +1775,7 @@
     },
     "rsm_predict.input": {
       "additionalProperties": false,
-      "description": "The arguments of rsm_predict(coefficients, factor_count, coded), by name; the WebAssembly function takes them in that order.",
+      "description": "The arguments of rsm_predict(coefficients, factor_names, coded, model), by name; the WebAssembly function takes them in that order.",
       "properties": {
         "coded": {
           "items": {
@@ -1707,14 +1791,37 @@
           },
           "type": "array"
         },
-        "factor_count": {
-          "format": "double",
-          "type": "number"
+        "factor_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "enum": [
+                "Linear",
+                "Interaction",
+                "Quadratic"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "coefficients",
-        "factor_count",
+        "factor_names",
         "coded"
       ],
       "type": "object"
@@ -1829,7 +1936,7 @@
     },
     "steepest_ascent.input": {
       "additionalProperties": false,
-      "description": "The arguments of steepest_ascent(coefficients, factor_count, n_steps, step_size), by name; the WebAssembly function takes them in that order.",
+      "description": "The arguments of steepest_ascent(coefficients, factor_names, n_steps, step_size, model), by name; the WebAssembly function takes them in that order.",
       "properties": {
         "coefficients": {
           "items": {
@@ -1838,9 +1945,32 @@
           },
           "type": "array"
         },
-        "factor_count": {
-          "format": "double",
-          "type": "number"
+        "factor_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "enum": [
+                "Linear",
+                "Interaction",
+                "Quadratic"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "n_steps": {
           "format": "double",
@@ -1853,7 +1983,7 @@
       },
       "required": [
         "coefficients",
-        "factor_count",
+        "factor_names",
         "n_steps",
         "step_size"
       ],

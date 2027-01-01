@@ -3,6 +3,7 @@ pub mod effects;
 pub mod least_squares;
 pub mod lenth;
 pub mod mixture;
+mod polynomial;
 pub mod rsm;
 pub mod taguchi_sn;
 
@@ -40,7 +41,7 @@ mod unit_invariance {
     use crate::analysis::anova::doe_anova;
     use crate::analysis::effects::estimate_effects;
     use crate::analysis::least_squares::fit_least_squares;
-    use crate::analysis::rsm::fit_rsm;
+    use crate::analysis::rsm::{fit_rsm, RsmModel};
     use crate::design::DesignMatrix;
 
     /// A response in other units has the same fit: R^2 and the share of each
@@ -87,7 +88,11 @@ mod unit_invariance {
                 .r_squared
         };
         let ls = |y: &[f64]| fit_least_squares(&two_level, y, &names, None).expect("valid");
-        let rsm = |y: &[f64]| fit_rsm(&central, y).expect("valid").r_squared;
+        let rsm = |y: &[f64]| {
+            fit_rsm(&central, y, &RsmModel::Quadratic)
+                .expect("valid")
+                .r_squared
+        };
         let share = |y: &[f64]| {
             estimate_effects(&two_level, y, 2)
                 .expect("valid")
