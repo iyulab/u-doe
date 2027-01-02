@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2027-01-02
+
 ### Changed
 
 - **Breaking:** `fit_rsm` takes the model to fit -- `RsmModel::{Linear, Interaction, Quadratic, Terms(names)}`, in JavaScript an
